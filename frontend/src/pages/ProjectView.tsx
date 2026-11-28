@@ -8,6 +8,7 @@ import { PostedBadge, postedState } from "../components/posting";
 import { Icon } from "../components/Icon";
 import { Alert, Bar, Empty, JobTime, Modal, Spinner, StageList, StatusBadge, attempt, plural, toneOf, useDialogs, useToast } from "../components/ui";
 import { ShortcutHelp } from "../components/shortcuts";
+import { NeedsYouList, PickBanner, PickChips, SkippedDrawer, waitingForClaude } from "../components/picking";
 import { fmtDuration, fmtTime } from "../format";
 import { clipOrder, useHotkeys, usePoll } from "../hooks";
 import type { Clip, Project, Recipe } from "../types";
@@ -348,7 +349,10 @@ export default function ProjectView() {
       )}
       {p.status === "cancelled" && <Alert kind="warn" title="Processing was cancelled">Click Re-process to start again. Finished steps (download, transcript) are reused.</Alert>}
       {p.status === "ready" && (p.job?.stages?.score?.message?.includes("not padding") || p.job?.stages?.score?.message?.includes("you asked for")) && <Alert kind="info">{p.job.stages.score.message}</Alert>}
-      {p.status === "ready" && !montage && all.length === 0 && clips.data && (
+      {!montage && <PickBanner project={p} onChanged={() => (proj.reload(), clips.reload())} />}
+      {!montage && p.pick_state && p.pick_state !== "none" && <NeedsYouList clips={all} />}
+      {!montage && p.pick_state && p.pick_state !== "none" && <SkippedDrawer projectId={p.id} onRestored={() => clips.reload()} />}
+      {p.status === "ready" && !montage && all.length === 0 && clips.data && !waitingForClaude(p) && (
         <Empty icon="scissors" title="No clips were found in this video">
           <p className="small muted" style={{ maxWidth: 480, margin: "0 auto 12px" }}>
             No moment scored above the minimum quality. Make one yourself, ask an AI chat to pick moments, or re-process with a lower “Minimum score” (Settings → Basics).
@@ -968,6 +972,7 @@ export function ClipCard({
         <div className="clip-title">{c.title || "Untitled clip"}</div>
         {c.hook && <div className="clip-hook">“{c.hook}”</div>}
         <Applied clip={c} />
+        <PickChips clip={c} />
         <button className="btn ghost sm" style={{ alignSelf: "flex-start", marginLeft: -8 }} onClick={() => setWhy(!why)}>
           <Icon name="info" /> {why ? "Hide" : "Why this score"}
         </button>

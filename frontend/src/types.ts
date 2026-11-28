@@ -137,6 +137,9 @@ export interface Project {
   video_mode: "full" | "sections" | "missing" | "montage";
   content_mode?: "talk" | "gameplay" | null;
   insights: { heatmap: boolean; chapters: number; creator_subtitles: boolean };
+  pick_state?: PickState;
+  pick_mode?: "cards" | "full" | null;
+  lease_until?: number | null;
 }
 
 export interface ClipAnalysis {
@@ -314,6 +317,11 @@ export interface Clip {
   posted?: PostedMap;
   /** Platforms its campaign posts to (both without a campaign). */
   post_platforms?: Platform[];
+  picker?: string | null;
+  found_by?: string[];
+  claude_why?: string | null;
+  needs_you?: { reason: string; suggest: string | null } | null;
+  candidate_id?: string | null;
 }
 
 export interface PostMark {
@@ -382,6 +390,18 @@ export interface Settings {
   content_type: ContentType;
   action_weights: { audio: number; motion: number; reaction: number; hud: number };
   polish: Polish;
+  picker: "rules" | "claude";
+  director_mode: "auto" | "cards" | "full";
+  cards_per_video: number;
+  exploration_cards: number;
+  max_feedback_rounds: number;
+  lease_minutes: number;
+  shadow_candidates: boolean;
+  learn: boolean;
+  index_text: boolean;
+  index_audio_events: boolean;
+  index_embeddings: boolean;
+  index_chat: boolean;
 }
 
 export interface SystemStatus {
@@ -408,6 +428,7 @@ export interface Dashboard {
   disk_free_mb: number;
   campaigns: number;
   todo: {
+    claude_waiting?: { n: number; prompt: string; videos: { id: string; name: string; pick_state: PickState; campaign: string | null }[] };
     review: { project_id: string; name: string; campaign: string | null; n: number }[];
     render: { project_id: string; name: string; campaign: string | null; n: number }[];
     failed_renders: { id: string; title: string; project_id: string }[];
@@ -644,4 +665,45 @@ export interface LibraryInfo {
   sfx_types: SfxType[];
   sfx: Record<string, { name: string; mb: number }[]>;
   path: string;
+}
+
+// ------------------------------------------------------------------ clip-picking funnel
+export type PickState = "none" | "indexing" | "waiting" | "judging" | "picked" | "partly_picked" | "local";
+
+export interface PickInfo {
+  state: PickState;
+  mode: "cards" | "full" | null;
+  round: number;
+  lease_until: number | null;
+  candidates: number;
+  cards: number;
+  shown: number;
+  judged: number;
+  clips: number;
+  est_tokens: number;
+  prompt: string;
+}
+
+export interface SkippedCandidate {
+  id: string;
+  t0: number;
+  t1: number;
+  code: string | null;
+  round: number;
+  found_by: string[];
+  snippet: string;
+}
+
+export interface ConnectorStatus {
+  token: boolean;
+  installed: boolean;
+  mcp_installed: boolean;
+  config_path: string;
+  config: Record<string, unknown>;
+  last_call: { at: number; tool: string; error: string | null } | null;
+}
+
+export interface DirectorUsage {
+  last5: { n: number; avg_tokens: number | null; avg_calls: number | null };
+  sessions: { id: string; project_id: string | null; started_at: number; calls: number; est_tokens: number; rounds: number; outcome: string | null }[];
 }

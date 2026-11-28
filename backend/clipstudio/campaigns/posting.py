@@ -75,6 +75,9 @@ def mark(db: Database, clip_id: str, platform: str, url: str | None) -> None:
         "stats_error = CASE WHEN posts.url IS excluded.url THEN posts.stats_error END",
         (clip_id, platform, url or None, time.time()),
     )
+    from ..picking.learn import record
+
+    record(db, clip_id, "posted", after={"platform": platform, "url": url or None})
 
 
 def refresh_stats(db: Database, rows: list[dict], fetch=None) -> dict:
@@ -94,6 +97,9 @@ def refresh_stats(db: Database, rows: list[dict], fetch=None) -> dict:
                 "UPDATE posts SET views = ?, likes = ?, comments = ?, stats_at = ?, stats_error = NULL WHERE clip_id = ? AND platform = ?",
                 (st.get("views"), st.get("likes"), st.get("comments"), now, r["clip_id"], r["platform"]),
             )
+            from ..picking.learn import record
+
+            record(db, r["clip_id"], "stats", after={"platform": r["platform"], "views": st.get("views"), "likes": st.get("likes"), "comments": st.get("comments")}, actor="system")
             ok += 1
         except Exception as e:  # one bad link never stops the rest
             db.execute("UPDATE posts SET stats_at = ?, stats_error = ? WHERE clip_id = ? AND platform = ?", (now, str(e)[:300], r["clip_id"], r["platform"]))

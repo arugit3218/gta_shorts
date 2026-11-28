@@ -635,6 +635,12 @@ function AddVideos({ camp, onServer, goTab, dirty, onSave, onAdded }: { camp: Ca
         <span className="small muted">Clips are made with this campaign's requirements and style</span>
       </div>
       <div className="card-body stack">
+        {settings?.picker === "claude" && (
+          <div className="alert info not-started-bar">
+            <Icon name="sparkles" />
+            <div className="alert-body small">Claude Desktop picks the clips (Settings → Who picks clips). New videos are analysed, then wait for you to ask Claude to clip them.</div>
+          </div>
+        )}
         {notStarted.length > 0 && !busy && (
           <div className="alert info not-started-bar">
             <Icon name="clock" />

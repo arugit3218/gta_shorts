@@ -51,6 +51,12 @@ def public_clip(c: dict, feat: dict | None = None, *, posted: dict | None = None
         out["post_platforms"] = platforms
     if feat is not None:
         out["features"] = feat
+    an = c["analysis"] or {}
+    out["picker"] = an.get("picker") or an.get("origin")
+    out["found_by"] = an.get("found_by") or []
+    out["claude_why"] = (an.get("claude") or {}).get("why") or None
+    out["needs_you"] = an.get("needs_you")
+    out["candidate_id"] = c.get("candidate_id")
     return out
 
 
@@ -151,7 +157,22 @@ def patch_clip(clip_id: str, body: ClipPatch, c: AppContext = Depends(ctx)):
         upd["render_status"] = "stale"
     if upd:
         c.db.update("clips", clip_id, upd)
+        _record_patch(c, clip, upd)
     return clip_detail(clip_id, c)
+
+
+def _record_patch(c: AppContext, clip: dict, upd: dict) -> None:
+    """Learning events for a manual edit: approve/reject, trim, retitle (stage 8)."""
+    from ..picking.learn import record_ctx
+
+    st = upd.get("status")
+    if st in ("approved", "rejected") and st != clip["status"]:
+        record_ctx(c, clip["id"], st, before={"status": clip["status"]}, after={"status": st})
+    if ("start" in upd and abs(upd["start"] - clip["start"]) > 1e-3) or ("end" in upd and abs(upd["end"] - clip["end"]) > 1e-3):
+        record_ctx(c, clip["id"], "trimmed", before={"start": clip["start"], "end": clip["end"]}, after={"start": upd.get("start", clip["start"]), "end": upd.get("end", clip["end"])})
+    changed = {k: upd[k] for k in ("title", "hook") if k in upd and upd[k] != (clip.get(k) or "")}
+    if changed:
+        record_ctx(c, clip["id"], "retitled", before={k: clip.get(k) for k in changed}, after=changed)
 
 
 @router.post("/clips/{clip_id}/render")

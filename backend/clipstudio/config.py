@@ -144,6 +144,21 @@ class UserSettings(BaseModel):
     action_weights: ActionWeightsModel = ActionWeightsModel()
     weights: ScoringWeights = ScoringWeights()
     thresholds: ScoreThresholds = ScoreThresholds()
+    # Clip-selection funnel (picking/). "rules" runs today's pipeline unchanged; "claude" builds a
+    # shortlist of cards and waits for Claude Desktop (through the connector) to judge them.
+    picker: Literal["rules", "claude"] = "rules"
+    director_mode: Literal["auto", "cards", "full"] = "auto"  # how Claude reads a video
+    cards_per_video: int = Field(default=25, ge=12, le=40)
+    exploration_cards: int = Field(default=2, ge=0, le=5)  # deliberate lower-ranked cards
+    max_feedback_rounds: int = Field(default=2, ge=0, le=3)
+    lease_minutes: int = Field(default=30, ge=5, le=120)  # how long one chat holds a video
+    shadow_candidates: bool = True  # record every moment (with features) even in rules mode
+    learn: bool = True  # record clip events (approve, trim, delete, post) for learning
+    # optional index passes (phase 4; each skipped silently when its model is missing)
+    index_text: bool = False
+    index_audio_events: bool = False
+    index_embeddings: bool = False
+    index_chat: bool = False
     # Optional local LLM (Ollama). Off by default; the app works fully without it.
     llm_enabled: bool = False
     llm_url: str = "http://127.0.0.1:11434"

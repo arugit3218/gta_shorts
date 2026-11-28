@@ -135,7 +135,7 @@ def _todo(c: AppContext) -> dict:
     # finished, but nothing cleared the minimum score (so it isn't in "review" either)
     no_clips = db.query(
         "SELECT p.id, p.name, cp.name AS campaign FROM projects p LEFT JOIN campaigns cp ON cp.id = p.campaign_id "
-        "WHERE p.status = 'ready' AND p.source_type != 'montage' AND NOT EXISTS (SELECT 1 FROM clips cl WHERE cl.project_id = p.id) "
+        "WHERE p.status = 'ready' AND p.source_type != 'montage' AND p.pick_state NOT IN ('waiting','judging','partly_picked') AND NOT EXISTS (SELECT 1 FROM clips cl WHERE cl.project_id = p.id) "
         "ORDER BY p.updated_at DESC LIMIT 4"
     )
     refs = montage_refs(c)
@@ -150,7 +150,13 @@ def _todo(c: AppContext) -> dict:
             missing.append("the sound file")
         if missing:
             setup.append({"campaign_id": row["id"], "name": row["name"], "missing": missing})
+    claude = db.query(
+        "SELECT p.id, p.name, p.pick_state, cp.name AS campaign FROM projects p LEFT JOIN campaigns cp ON cp.id = p.campaign_id "
+        "WHERE p.pick_state IN ('waiting','judging','partly_picked') ORDER BY p.created_at LIMIT 10"
+    )
+    claude_waiting = {"n": len(claude), "videos": claude, "prompt": f"Clip the next waiting video in {claude[0]['campaign'] or 'ClipStudio'}" if claude else ""}
     return {
+        "claude_waiting": claude_waiting,
         "review": review,
         "render": render,
         "failed_renders": failed_renders,

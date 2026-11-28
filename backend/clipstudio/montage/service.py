@@ -220,6 +220,9 @@ def run_montage(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
             for p in (old["render_path"], old["thumb_path"]):
                 if p:
                     Path(p).unlink(missing_ok=True)
+            from ..picking.learn import record_ctx
+
+            record_ctx(ctx, old["id"], "deleted", actor="system")
             db.execute("DELETE FROM clips WHERE id = ?", (old["id"],))
         rank0 = ((db.one("SELECT MAX(rank) AS r FROM clips WHERE project_id = ?", (project["id"],)) or {}).get("r") or 0) if kept else 0
         avoid: set[str] = set()

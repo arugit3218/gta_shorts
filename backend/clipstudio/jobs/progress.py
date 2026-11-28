@@ -13,6 +13,7 @@ PROCESS_STAGES: list[tuple[str, str, float]] = [
     ("transcribe", "Transcribing", 0.30),
     ("analyse", "Analysing transcript", 0.03),
     ("action", "Analysing action", 0.06),
+    ("index", "Building signals", 0.04),
     ("highlights", "Identifying highlights", 0.03),
     ("score", "Scoring candidates", 0.02),
     ("metadata", "Generating titles & hooks", 0.04),
