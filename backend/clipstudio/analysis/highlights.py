@@ -80,7 +80,7 @@ class HeatSignal:
         return round(HEAT_MAX_BONUS * max(-0.4, min(1.0, rel)), 1)
 
 
-def find_highlights(
+def score_windows(
     t: Transcript,
     audio: AudioProfile,
     *,
@@ -88,14 +88,17 @@ def find_highlights(
     weights: dict[str, float],
     min_dur: float,
     max_dur: float,
-    max_clips: int,
-    min_score: float,
     heat: list[dict] | None = None,
     chapters: list[float] | None = None,
-) -> tuple[list[Candidate], dict]:
+) -> list[Candidate]:
+    """Every sentence-aligned window between ``min_dur`` and ``max_dur``, scored, best first (none selected)."""
+    return _score_windows(t, audio, source_height=source_height, weights=weights, min_dur=min_dur, max_dur=max_dur, heat=heat, chapters=chapters)[0]
+
+
+def _score_windows(t, audio, *, source_height, weights, min_dur, max_dur, heat, chapters):
     sentences = normalise_sentences(t)
     if not sentences:
-        return [], {"sentences": 0, "windows": 0, "reason": "No speech detected in the video."}
+        return [], sentences, None, None
     topics = topic_boundaries(sentences)
     scorer = Scorer(sentences, t.words, topics, audio, source_height=source_height, weights=weights, target=(min_dur, max_dur))
 
@@ -121,6 +124,26 @@ def find_highlights(
             windows.append(Candidate(start, end, 0, n, sentences[0].i0, sentences[-1].i1, scorer.score(0, n, start, end)))
 
     windows.sort(key=lambda c: c.score.total, reverse=True)
+    return windows, sentences, topics, heat_sig
+
+
+def find_highlights(
+    t: Transcript,
+    audio: AudioProfile,
+    *,
+    source_height: int,
+    weights: dict[str, float],
+    min_dur: float,
+    max_dur: float,
+    max_clips: int,
+    min_score: float,
+    heat: list[dict] | None = None,
+    chapters: list[float] | None = None,
+) -> tuple[list[Candidate], dict]:
+    windows, sentences, topics, heat_sig = _score_windows(t, audio, source_height=source_height, weights=weights, min_dur=min_dur, max_dur=max_dur, heat=heat, chapters=chapters)
+    if not sentences:
+        return [], {"sentences": 0, "windows": 0, "reason": "No speech detected in the video."}
+    n = len(sentences)
     want = target_count(t.duration, max_clips)
     chosen: list[Candidate] = []
     chosen_tokens: list[set[str]] = []

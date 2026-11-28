@@ -1,5 +1,77 @@
 # Development log
 
+## Clip-selection funnel, phases 0–3 (2026-11-29)
+
+Built from "ClipStudio: Clip Selection Architecture and Build Specification" on top of main @ 6e8bd72.
+Branch `clip-picking-funnel`, not committed. `picker` defaults to `rules`, so the app behaves as before.
+
+### Phase 0: baseline, schema, shadow logging
+- Baseline before any change: 122 passed, 1 failed, 1 skipped. The failure (`test_action.py::test_curves_and_highlight_find_the_burst`) is pre-existing and was left alone.
+- `db.py`: tables `candidates`, `judgments`, `clip_events`, `director_sessions`, `tool_calls`, `director_rounds`; columns `projects.pick_state/pick_mode/lease_session/lease_until/pick_round/channel`, `clips.candidate_id/pick_id`; the new JSON column names; the partial unique index on `(project_id, pick_id)` is created after migrations (`POST_MIGRATION_SQL`).
+- `config.py`: `picker`, `director_mode`, `cards_per_video`, `exploration_cards`, `max_feedback_rounds`, `lease_minutes`, `shadow_candidates`, `learn`, `index_text/audio_events/embeddings/chat`.
+- `picking/learn.py`: `record()` never raises. Events are written for created, approved, rejected, trimmed, retitled, deleted (re-process, replace, project delete, montage re-make), posted and stats.
+- `picking/eval.py`: `python -m clipstudio.picking.eval <testset-dir> [--from clips|candidates|local]` prints recall at 8, boundary accuracy, first-pass approval and, with `--compliance`, the fail rate. `testset/` is git-ignored.
+
+### Phase 1: signals and the local funnel
+- Refactor: `score_windows` / `action_windows` split out of `find_highlights` / `find_action_highlights`. A golden test (`tests/data/golden_picking.json`, captured from the untouched code) proves identical output.
+- New "Building signals" stage. `SignalStore` keeps float16 lanes on the 0.5 s grid, imports the three old JSON caches and writes atomically. Lanes come from the existing curves plus `reaction`, `speech`, `heat` and `excite`; nothing is decoded a second time.
+- Structure builds 180–480 s segments, a map in spoken words, and dead time (silence plus stillness; a quiet chase stays live).
+- Proposers: `signals`, `story`, `rules` (loosened by 15), `query` (BM25 over the brief and per-genre defaults), and `taste` (silent until phase 5). Merging uses IoU 0.4, and agreement counts evidence families, not proposers.
+- Ranker: the spec's weights, hard exclusions, MMR with no overlapping cards when alternatives exist, two seeded exploration cards, a seeded display shuffle, and the local judge.
+    - **Spec discrepancy:** the listed weights add up to 1.04, not 1.0. `DEFAULT_WEIGHTS` keeps their ratios and scales them to 1.
+- Boundaries: sentence, connector-safe and action options, cold-open flag, the scoring terms from the spec, leading sentences dropped before the payoff, and `NeedsYou`.
+- Verify: length, blocking compliance checks, duplicates (another campaign, or overlap inside the project), grounding of numbers in titles and hooks, and unresolved `needs_context` verdicts.
+    - Render, export and campaign-setup checks are non-blocking (`verify.NON_BLOCKING`).
+    - "one" is not checked as a number ("the third one").
+- `create_clips()` is the shared body of manual clips and AI picks.
+- Rules mode records every moment (shadow logging) and links the clips it makes to their candidates. The clips themselves are unchanged (tested).
+- Routes: `GET /projects/{id}/pick`, `GET .../candidates`, `POST .../pick/local` ("Use rules instead"), `.../pick/release`, `.../pick/reindex`.
+
+### Phase 2: the Claude judge
+- `DirectorService.call(tool, args, session)` handles 9 tools, 30-minute leases renewed on every call, an expiry sweep (on every call and at start-up), a rate limit, and `tool_calls` / `director_sessions` logging with token estimates and a 60k soft limit.
+- Cards follow the spec's format. Transcript text is fenced as data and instruction-like lines are tagged `[INJ?]`.
+- Frame grids are 1536×648 (4 candidates × start/peak/end), built on a 2-thread light lane.
+- `save_verdicts`:
+    - Keep creates clips idempotently by `pick_id`, as candidates that aren't rendered until `done`.
+    - Picks by S-range, peak id or (last resort) seconds.
+    - `done` runs verify, queues renders and releases the lease.
+- Token on `/api/director/*` (`data/connector.token`, mode 600). Requests with an `Origin` header are refused. `GET /api/director/usage` is token-free for the Settings page.
+- `/api/system/connector` reports status; `.../install` writes Claude Desktop's config after backing it up.
+- `clipstudio/connector` holds `bridge.py` (HTTP, testable without MCP) and `server.py` (MCP low-level server, stdio).
+    - When the app is down it lists the bundled tools and every call answers "ClipStudio isn't running".
+    - It refuses a different protocol number.
+- Dependencies: `mcp==1.30.0` and `httpx==0.28.1`; `anthropic==2.14.0` in the dev group only.
+    - mcp 2.x exists; the connector targets the 1.x API and needs review before upgrading.
+
+### Phase 3: feedback, modes, recovery
+- Reason codes have immediate effects and rest-of-job thresholds (2, or 3 for `off_brief` / `weak`), logged in `director_rounds`.
+- `want_more` regions, kinds and queries; at most 2 rounds and 10 unseen cards each; a third request is refused.
+- A pick no card covered seeds searches for similar moments in the next round.
+- Full read: about 6k-token pages cut at sentence ends, with `[C12> … <C12]` markers.
+- `edit_clip` shifts by sentences or option ids, re-verifies and re-renders.
+- "Claude skipped" list and "Bring back" (origin `rescued`, plus a `rescued` event).
+- Memory block (under 150 tokens).
+- `picking/eval_agent.py`: the judge through the API (dev only).
+- UI (`components/picking.tsx`):
+    - Settings: "Who picks clips", Connect Claude Desktop, reading mode, usage.
+    - Project: waiting/judging/partly-picked banner with Use rules instead and Release, the Needs-you list, the Claude-skipped drawer.
+    - Found-by chips and Claude's reason on clip cards; editor cut-option chooser; Home to-do; campaign note.
+
+### Verified by tests
+- New: `test_db_migration`, `test_picking_{events,eval,refactor,store,index,structure,proposers,ranker,boundaries,verify,pipeline,learn}`, `test_director`, `test_connector`, `test_eval_agent`.
+- A 113-minute synthetic gameplay video gives 47 moments (target 40–60) in about 2 s.
+- Frontend: `tsc --noEmit` and `npm run build` pass.
+
+### Not verified (the owner must check)
+- Claude Desktop end to end: the `mcp` package isn't installed here (no `uv`/`pip` in the venv), so the MCP layer of the connector never ran. The HTTP side is tested against a fake server.
+- Real footage, real token use, quality on the labelled test set (gates 1–3), and memory and time on the 8 GB M2.
+- The UI screens were only type-checked and built, never clicked.
+- One Claude Desktop process serves every chat, so chats share one connector session id. Leases stop other apps, and a new chat sees the cards already judged.
+
+### Not built yet
+- Phase 4: optional signals (text recognition, sound events, frame embeddings, chat).
+- Phase 5: trained ranker, taste proposer, view-weighted labels, fewer cards when earned. The weight blend and cap exist in `ranker.weights()`.
+
 ## Video logos (merged from mp1711) + two additions (2026-11-28)
 
 - Merged branch `video-logo-campaigns` by mp1711:

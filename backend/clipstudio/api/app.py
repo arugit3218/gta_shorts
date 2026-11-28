@@ -16,7 +16,7 @@ from ..context import AppContext
 from ..errors import ClipStudioError
 from ..jobs.worker import Worker
 from ..logging_setup import setup_logging
-from . import campaigns, clips, library, montages, projects, recipes, system
+from . import campaigns, clips, director, library, montages, projects, recipes, system
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +66,15 @@ def create_app(context: AppContext | None = None, *, start_worker: bool = True) 
     app.include_router(library.router)
     app.include_router(montages.router)
     app.include_router(recipes.router)
+    app.include_router(director.router)
+    app.include_router(director.connector_router)
+    director.ensure_token(c.paths.home)
+    from ..picking.director import sweep_leases
+
+    try:  # leases that ran out while the app was closed
+        sweep_leases(c)
+    except Exception:
+        log.exception("Lease sweep at start-up failed")
 
     dist: Path = c.env.frontend_dist
     if dist.exists():

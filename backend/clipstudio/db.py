@@ -83,12 +83,83 @@ CREATE TABLE IF NOT EXISTS posts (
     posted_at REAL NOT NULL,
     PRIMARY KEY (clip_id, platform)
 );
+-- Clip-selection funnel (backend/clipstudio/picking/). Candidates, judgments and rounds go with
+-- their project; clip_events, tool_calls and director_sessions deliberately outlive it (learning
+-- history and the token log).
+CREATE TABLE IF NOT EXISTS candidates (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    cid TEXT NOT NULL,                  -- "C12", sequential per project, never reused
+    n INTEGER NOT NULL,
+    t0 REAL NOT NULL, t1 REAL NOT NULL, -- default boundaries
+    s0 INTEGER NOT NULL DEFAULT -1, s1 INTEGER NOT NULL DEFAULT -1,
+    kind TEXT NOT NULL,                 -- speech | action | mixed
+    found_by TEXT NOT NULL DEFAULT '[]',
+    families TEXT NOT NULL DEFAULT '[]',
+    features TEXT NOT NULL DEFAULT '{}',
+    score REAL NOT NULL DEFAULT 0,
+    rank INTEGER,
+    shown_round INTEGER,                -- NULL = never shown; 0 first bundle; 1-2 feedback rounds
+    exploration INTEGER NOT NULL DEFAULT 0,
+    boundary TEXT NOT NULL DEFAULT '{}', -- {"start": [Option...], "end": [Option...]}
+    created_round INTEGER NOT NULL DEFAULT 0,
+    clip_id TEXT,                       -- the clip made from it; no foreign key on purpose
+    created_at REAL NOT NULL,
+    PRIMARY KEY (project_id, cid)
+);
+CREATE TABLE IF NOT EXISTS judgments (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    cid TEXT NOT NULL,
+    session_id TEXT, round INTEGER NOT NULL DEFAULT 0,
+    verdict TEXT NOT NULL,              -- keep | trim | drop | retitle
+    code TEXT, start_opt TEXT, end_opt TEXT,
+    title TEXT, hook TEXT, why TEXT,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS clip_events (
+    id TEXT PRIMARY KEY,
+    clip_id TEXT NOT NULL,              -- no foreign key: history outlives the clip
+    project_id TEXT, candidate_id TEXT, channel TEXT,
+    kind TEXT NOT NULL,                 -- created | approved | rejected | trimmed | retitled | deleted | posted | stats | rescued
+    actor TEXT NOT NULL DEFAULT 'user', -- user | claude | system
+    before TEXT NOT NULL DEFAULT '{}', after TEXT NOT NULL DEFAULT '{}',
+    at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS director_sessions (
+    id TEXT PRIMARY KEY,
+    project_id TEXT, started_at REAL NOT NULL, ended_at REAL,
+    mode TEXT, rounds INTEGER NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,
+    est_tokens INTEGER NOT NULL DEFAULT 0, outcome TEXT
+);
+CREATE TABLE IF NOT EXISTS tool_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT, project_id TEXT, tool TEXT NOT NULL, args_hash TEXT,
+    bytes_out INTEGER, est_tokens_in INTEGER, est_tokens_out INTEGER,
+    ms INTEGER, error TEXT, at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS director_rounds (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    round INTEGER NOT NULL,
+    codes TEXT NOT NULL DEFAULT '{}', adjustments TEXT NOT NULL DEFAULT '{}',
+    want_more TEXT NOT NULL DEFAULT '{}',
+    new_cards INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_candidates_project ON candidates(project_id, rank);
+CREATE INDEX IF NOT EXISTS idx_judgments_project ON judgments(project_id, cid);
+CREATE INDEX IF NOT EXISTS idx_events_clip ON clip_events(clip_id, at);
+CREATE INDEX IF NOT EXISTS idx_events_channel ON clip_events(channel, kind, at);
+CREATE INDEX IF NOT EXISTS idx_calls_session ON tool_calls(session_id, at);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_exports_source ON exports(source_key);
 CREATE INDEX IF NOT EXISTS idx_clips_project ON clips(project_id, rank);
 """
 
-JSON_COLS = {"options", "payload", "stages", "analysis", "meta", "edit", "brief", "extra", "recipe"}
+JSON_COLS = {
+    "options", "payload", "stages", "analysis", "meta", "edit", "brief", "extra", "recipe",
+    # picking funnel
+    "found_by", "families", "features", "boundary", "before", "after", "codes", "adjustments", "want_more",
+}
 
 # Columns added after the first release: (table, column, DDL). Applied idempotently at startup.
 MIGRATIONS = [
@@ -101,6 +172,20 @@ MIGRATIONS = [
     ("posts", "comments", "INTEGER"),
     ("posts", "stats_at", "REAL"),
     ("posts", "stats_error", "TEXT"),
+    # clip-selection funnel (picking/)
+    ("projects", "pick_state", "TEXT NOT NULL DEFAULT 'none'"),  # none|indexing|waiting|judging|picked|partly_picked|local
+    ("projects", "pick_mode", "TEXT"),  # cards | full
+    ("projects", "lease_session", "TEXT"),
+    ("projects", "lease_until", "REAL"),
+    ("projects", "pick_round", "INTEGER NOT NULL DEFAULT 0"),
+    ("projects", "channel", "TEXT"),
+    ("clips", "candidate_id", "TEXT"),  # the candidate cid it came from
+    ("clips", "pick_id", "TEXT"),  # idempotency key for Claude's picks
+]
+
+# Indexes on migrated columns can't live in SCHEMA (it runs before the columns exist on old databases).
+POST_MIGRATION_SQL = [
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_clips_pick ON clips(project_id, pick_id) WHERE pick_id IS NOT NULL",
 ]
 
 
@@ -134,6 +219,8 @@ class Database:
                 cols = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
                 if col not in cols:
                     self._conn.execute(f'ALTER TABLE {table} ADD COLUMN "{col}" {ddl}')
+            for sql in POST_MIGRATION_SQL:
+                self._conn.execute(sql)
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:

@@ -7,6 +7,7 @@ import { Alert, Modal, Spinner, useToast } from "../components/ui";
 import { fmtMB } from "../format";
 import { usePoll } from "../hooks";
 import type { Settings } from "../types";
+import { WhoPicksCard } from "../components/picking";
 
 const MODES = [
   { key: "low", title: "Low resource", badge: "Recommended for 8 GB", desc: "Speech model in 2-minute chunks, no local AI, 720p, one job at a time. Peak RAM about 3 GB." },
@@ -161,6 +162,8 @@ export default function SettingsPage() {
         </div>
       </section>
       )}
+
+      <WhoPicksCard s={s} set={set} advanced={view === "advanced"} />
 
       {view === "advanced" && (
       <section className="card">
