@@ -689,6 +689,7 @@ export interface SkippedCandidate {
   t0: number;
   t1: number;
   code: string | null;
+  note?: string | null; // set when the app removed the clip as a duplicate
   round: number;
   found_by: string[];
   snippet: string;

@@ -82,12 +82,13 @@ def memory_block(db: Database, channel: str | None, campaign_id: str | None = No
 
     if not channel:
         return ""
-    ev = db.query("SELECT clip_id, kind, before, after FROM clip_events WHERE channel = ? ORDER BY at", (channel,))
+    ev = db.query("SELECT clip_id, kind, actor, before, after FROM clip_events WHERE channel = ? ORDER BY at", (channel,))
     if not ev:
         return ""
     ranges = _clip_ranges(db, channel)
     approved = {e["clip_id"] for e in ev if e["kind"] in ("approved", "posted")}
-    rejected = {e["clip_id"] for e in ev if e["kind"] in ("rejected", "deleted")} - approved
+    # "system" deletes (re-processing replacing old clips, duplicates removed by verify) judge nothing
+    rejected = {e["clip_id"] for e in ev if e["kind"] == "rejected" or (e["kind"] == "deleted" and e["actor"] != "system")} - approved
     n_camp = 0
     if campaign_id:
         n_camp = (db.one("SELECT COUNT(DISTINCT e.clip_id) AS n FROM clip_events e JOIN projects p ON p.id = e.project_id WHERE p.campaign_id = ? AND e.kind IN ('approved','posted')", (campaign_id,)) or {}).get("n") or 0

@@ -6,6 +6,7 @@ instead" route, the Director, and the evaluation harness.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
@@ -165,14 +166,48 @@ def run_funnel(ctx, inp: Inputs, *, persist_moments: bool = True, round: int = 0
     return moments, cards
 
 
+SHADOW_VERSION = 1  # raise when a funnel change should re-record videos that were already recorded
+
+
+def _shadow_signature(ctx, project: dict, transcript: Transcript) -> str:
+    """Everything the recorded candidates depend on, cheap to compute: when it hasn't changed, neither have they."""
+    from ..campaigns.service import campaign_brief
+
+    def digest(path) -> str | None:
+        return hashlib.sha1(path.read_bytes()).hexdigest() if path.exists() else None
+
+    extra = project.get("extra") or {}
+    fp = project.get("fingerprint") or project["id"]
+    _, brief = campaign_brief(ctx, project)
+    data = {
+        "v": SHADOW_VERSION,
+        "words": [(w.w, w.s, w.e) for w in transcript.words],
+        # the saved files, not the arrays in memory: a fresh analysis is unrounded, a cached one isn't
+        "signals": [digest(ctx.paths.cache / f"{name}_{fp}.json") for name in ("audio", "action_audio", "action_video")],
+        "video": [project.get("fingerprint"), project.get("duration"), project.get("height"), project.get("name")],
+        "source": {k: extra.get(k) for k in ("mode", "heatmap", "chapters")},
+        "params": pick_meta(project).get("params"),
+        "options": project.get("options"),
+        "settings": ctx.settings.get().model_dump(mode="json"),
+        "brief": brief.model_dump(mode="json") if brief is not None else None,
+        "weights": weights_for(ctx.paths.home / "models", project.get("channel") or channel_for(project)),
+    }
+    return hashlib.sha1(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def shadow(ctx, project: dict, transcript: Transcript, curves: act.ActionCurves | None, chosen: list) -> None:
-    """Rules mode: record every moment with its features (and which ones today's rules chose). Never raises."""
+    """Rules mode: record every moment with its features (and which ones today's rules chose). Never raises.
+    Re-processing a video whose inputs haven't changed only ties the new clips to the recorded candidates."""
     try:
+        sig = _shadow_signature(ctx, project, transcript)
+        if pick_meta(project).get("shadow_sig") == sig and persist.load_moments(ctx.db, project["id"]):
+            link_clips(ctx, project["id"], chosen)
+            return
         inp = load_inputs(ctx, project, transcript, curves)
         _check_transcript(ctx, project, inp)
         moments, _ = run_funnel(ctx, inp, n_cards=max(1, len(chosen) or inp.target))
         link_clips(ctx, project["id"], chosen)
-        save_pick_meta(ctx, project["id"], {"shadow_at": time.time(), "moments": len(moments)})
+        save_pick_meta(ctx, project["id"], {"shadow_at": time.time(), "moments": len(moments), "shadow_sig": sig})
     except Exception:
         log.exception("Shadow candidates failed for %s (rules output is unaffected)", project["id"])
 

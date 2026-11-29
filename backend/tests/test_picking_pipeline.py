@@ -42,3 +42,17 @@ def test_claude_picker_leaves_the_video_waiting(client, app_ctx, sample_video): 
     assert pick["state"] == "waiting" and pick["cards"] >= 1 and pick["est_tokens"] > 0
     r = client.post(f"/api/projects/{pid}/pick/local").json()  # "Use rules instead"
     assert r["created"] >= 1 and client.get(f"/api/projects/{pid}/pick").json()["state"] == "local"
+
+
+def test_reprocessing_an_unchanged_video_records_candidates_once(client, app_ctx, sample_video, monkeypatch):  # noqa: F811
+    from clipstudio.picking import funnel
+
+    runs = []
+    real = funnel.run_funnel
+    monkeypatch.setattr(funnel, "run_funnel", lambda *a, **k: runs.append(1) or real(*a, **k))
+    pid, _ = _process(client, app_ctx, sample_video, shadow_candidates=True)
+    j = wait_job(client, client.post(f"/api/projects/{pid}/process", json={}).json()["job_id"])
+    assert j["status"] == "done" and len(runs) == 1
+    assert any(r["candidate_id"] for r in app_ctx.db.query("SELECT candidate_id FROM clips WHERE project_id = ?", (pid,)))
+    j = wait_job(client, client.post(f"/api/projects/{pid}/pick/reindex").json()["job_id"])
+    assert j["status"] == "done" and len(runs) == 2  # asking for a rebuild still rebuilds
