@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import io
 import os
 import re
 import tempfile
@@ -18,6 +19,10 @@ from ..campaigns import service as campaign_service
 from ..campaigns.service import campaign_brief, features
 from ..jobs.pipeline import clip_words, find_section, media_for_clip, render_spec
 from ..jobs.worker import Worker
+from ..media.hooks import FONTS, HookDesign
+from ..media.hooks import PRESETS as PRESETS_HOOK
+from ..media.hooks import preset_design
+from ..media.hooks import render as render_hook
 from ..media.captions import PRESETS, CapWord, resolve_style
 from ..media.render import render_preview_frame
 from ..storage import GB, MB, ensure_space
@@ -125,6 +130,8 @@ def patch_clip(clip_id: str, body: ClipPatch, c: AppContext = Depends(ctx)):
     edit = dict(clip["edit"])
     if body.edit is not None:
         e = body.edit.model_dump(exclude_none=True)
+        if body.edit.erase is not None:
+            e["erase"] = [b.model_dump() for b in body.edit.erase]
         if "caption_preset" in e and e["caption_preset"] not in PRESETS:
             raise InvalidInput("Unknown caption preset")
         if "caption_style" in e:
@@ -350,6 +357,30 @@ def refresh_post_stats(clip_id: str, c: AppContext = Depends(ctx)):
         raise InvalidInput("Add the post's link first (Mark as posted → Add link).")
     r = posting.refresh_stats(c.db, rows)
     return r | {"posted": posting.posted_map(c.db, [clip["id"]]).get(clip["id"], {})}
+
+
+@router.get("/hook-styles")
+def hook_styles():
+    """The designed hook looks and the fonts they can use."""
+    return {
+        "presets": [{"key": k, "label": v["label"], "hint": v["hint"], "design": preset_design(k).model_dump()} for k, v in PRESETS_HOOK.items()],
+        "fonts": [{"key": k, "label": v[0]} for k, v in FONTS.items()],
+    }
+
+
+@router.get("/hook-preview")
+def hook_preview(text: str = Query("Wait for the *ending* 😳", max_length=160), design: str = Query("{}", max_length=1500)):
+    """The hook alone, drawn exactly as it will be on a 9:16 video."""
+    try:
+        d = HookDesign.model_validate_json(design)
+    except ValueError as e:
+        raise InvalidInput("That hook style isn't valid") from e
+    image = render_hook(text, d, 720, 1280)
+    if image is None:
+        raise InvalidInput("Write a hook to preview")
+    buf = io.BytesIO()
+    image.save(buf, "PNG", compress_level=3)
+    return Response(content=buf.getvalue(), media_type="image/png", headers={"Cache-Control": "max-age=3600"})
 
 
 @router.get("/caption-presets")

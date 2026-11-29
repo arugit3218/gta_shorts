@@ -135,6 +135,8 @@ export interface Project {
   campaign_id: string | null;
   campaign_name: string | null;
   video_mode: "full" | "sections" | "missing" | "montage";
+  /** its campaign's clips are chosen by hand: no automatic or Claude picking */
+  by_hand?: boolean;
   content_mode?: "talk" | "gameplay" | null;
   insights: { heatmap: boolean; chapters: number; creator_subtitles: boolean };
   pick_state?: PickState;
@@ -175,10 +177,46 @@ export interface SfxCue {
   t: number;
 }
 
+/** A designed hook title (font and look), drawn by the server exactly as previewed. */
+export interface HookDesign {
+  preset: string; // "classic" = the older title styles
+  font: string;
+  size: number;
+  color: string;
+  accent: string;
+  accent_box: boolean;
+  box: "none" | "lines" | "card" | "bar";
+  box_color: string;
+  box_opacity: number;
+  outline: number;
+  outline_color: string;
+  shadow: boolean;
+  uppercase: boolean;
+  y: number | null; // null = placed clear of the logo
+  whole_clip: boolean;
+}
+
+export interface HookStyles {
+  presets: { key: string; label: string; hint: string; design: HookDesign }[];
+  fonts: { key: string; label: string }[];
+}
+
+/** An existing logo / watermark to take out of the source video (fractions of the source frame). */
+export interface EraseBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  mode: "fill" | "blur";
+  t0: number | null; // seconds of the video; null = the whole clip
+  t1: number | null;
+}
+
 export interface HookOverlay {
   enabled: boolean;
   text: string;
   duration: number;
+  design?: HookDesign | null;
 }
 
 export interface ClipFeatures {
@@ -264,7 +302,8 @@ export interface ClipEdit {
   sfx?: "auto" | "off" | "custom";
   sfx_cues?: SfxCue[];
   blur_burned?: "auto" | "off";
-  hook_overlay?: { enabled: boolean; text?: string | null; duration: number; style?: HookStyle | null };
+  hook_overlay?: { enabled: boolean; text?: string | null; duration: number; style?: HookStyle | null; design?: HookDesign | null };
+  erase?: EraseBox[];
   end_text?: Partial<EndTextSpec>;
   polish?: Partial<Polish>;
   logo?: boolean;
@@ -544,7 +583,8 @@ export interface Brief {
   sounds: SoundSpec[];
   sound_rule: { mode: "none" | "in_app" | "burn"; min_volume: number; original_volume: number };
   disclosure: { text: string; on_screen: boolean; in_caption: boolean; corner: Corner };
-  hook_overlay: { enabled: boolean; duration: number; text: string };
+  hook_overlay: { enabled: boolean; duration: number; text: string; design?: HookDesign | null };
+  clip_choice?: "" | "hand" | "auto";
   end_text: EndTextSpec;
   allow_music: boolean;
   allow_sfx: boolean;
@@ -593,6 +633,14 @@ export interface ReadyClip {
   posted: PostedMap;
   /** Caption (and YouTube title) per platform; only for clips still to post. */
   captions?: Partial<Record<Platform, { caption: string; title: string; warnings: string[] }>>;
+}
+
+/** A logo campaign's setup saved for reuse (logo file, placement, length, captions, rules). */
+export interface LogoTemplate {
+  id: string;
+  name: string;
+  brief: Brief;
+  updated_at: number;
 }
 
 export interface Campaign {
@@ -707,4 +755,9 @@ export interface ConnectorStatus {
 export interface DirectorUsage {
   last5: { n: number; avg_tokens: number | null; avg_calls: number | null };
   sessions: { id: string; project_id: string | null; started_at: number; calls: number; est_tokens: number; rounds: number; outcome: string | null }[];
+}
+
+/** Whether a campaign's clips are chosen by hand (logo campaigns, unless set to automatic). */
+export function byHand(b: Brief): boolean {
+  return b.clip_choice === "hand" || (!b.clip_choice && b.type === "logo");
 }

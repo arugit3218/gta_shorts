@@ -18,11 +18,12 @@ from ..jobs.pipeline import project_options
 from ..jobs.worker import Worker
 from ..media import download as dl
 from ..media import ffmpeg as ff
+from ..media.hooks import plain
 from ..picking.learn import record_ctx
 from ..storage import GB, MB, dir_size, ensure_space, estimate_processing, free_bytes
 from ..config import DURATION_RANGES
 from .deps import ctx, get_project, worker
-from .schemas import AiPicks, BulkClipEdit, BulkUrls, ClipActions, CreateUrlProject, ImportPath, InspectUrl, ManualClip, ProjectPatch, StartProcess
+from .schemas import AiPicks, BulkClipEdit, BulkUrls, ClipActions, ClipPreview, CreateUrlProject, ImportPath, InspectUrl, ManualClip, ProjectPatch, StartProcess
 from .sources import VIDEO_EXTS, safe_filename, validate_local_video
 
 router = APIRouter(prefix="/api", tags=["projects"])
@@ -66,6 +67,7 @@ def _public(c: AppContext, p: dict, refs: dict[str, list[dict]] | None = None) -
         "content_mode": (p.get("extra") or {}).get("mode"),
         "campaign_id": p.get("campaign_id"),
         "campaign_name": _campaign_name(c, p.get("campaign_id")),
+        "by_hand": p["source_type"] != "montage" and _by_hand(c, p),
         "insights": {
             "heatmap": bool((p.get("extra") or {}).get("heatmap")),
             "chapters": len((p.get("extra") or {}).get("chapters") or []),
@@ -103,6 +105,13 @@ def _campaign_name(c: AppContext, cid: str | None) -> str | None:
         return None
     row = c.db.one("SELECT name FROM campaigns WHERE id = ?", (cid,))
     return row["name"] if row else None
+
+
+def _by_hand(c: AppContext, p: dict) -> bool:
+    from ..campaigns.service import campaign_brief
+
+    _, brief = campaign_brief(c, p)
+    return brief is not None and brief.by_hand()
 
 
 def _check_campaign(c: AppContext, cid: str | None) -> str | None:
@@ -435,7 +444,72 @@ def add_manual_clip(project_id: str, body: ManualClip, c: AppContext = Depends(c
         raise InvalidInput("Start must be before end and within the video")
     if body.end - body.start < 3 or body.end - body.start > 180:
         raise InvalidInput("Clips must be between 3 seconds and 3 minutes")
-    return _new_clips(c, w, p, [{"start": body.start, "end": min(body.end, dur), "title": body.title, "snap": body.snap}], origin="manual", render=body.render)[0]
+    from ..jobs.pipeline import create_clips
+    from .clips import public_clip
+
+    hook = (body.hook or "").strip()
+    rng = {"start": body.start, "end": min(body.end, dur), "title": body.title or plain(hook) or None, "hook": plain(hook) or None, "snap": body.snap}
+    cid = create_clips(c, p, [rng], origin="manual")[0]
+    edit = c.db.one("SELECT edit FROM clips WHERE id = ?", (cid,))["edit"] | _manual_edit(body, hook)
+    c.db.update("clips", cid, {"edit": edit})  # before the render is queued, so it has the hook and the boxes
+    if body.render:
+        w.enqueue(p["id"], "render", {"clip_id": cid})
+    return public_clip(c.db.one("SELECT * FROM clips WHERE id = ?", (cid,)))
+
+
+def _manual_edit(body: ManualClip, hook: str) -> dict:
+    """What a hand-made clip stores on top of the defaults: its hook (text and look) and the logos to remove."""
+    edit: dict = {}
+    over: dict = {}
+    if hook:
+        over |= {"text": hook, "enabled": True}
+    if body.hook_design is not None:
+        over |= {"design": body.hook_design.model_dump()}
+    if over:
+        edit["hook_overlay"] = over
+    if body.erase:
+        edit["erase"] = [b.model_dump() for b in body.erase]
+    return edit
+
+
+@router.post("/projects/{project_id}/preview-clip")
+def preview_new_clip(project_id: str, body: ClipPreview, c: AppContext = Depends(ctx)):
+    """One finished frame of a clip that isn't made yet: removed logos, campaign logo, hook and framing."""
+    import tempfile
+
+    from fastapi.responses import Response
+
+    from ..jobs.pipeline import clip_words, project_options, render_spec, with_campaign
+    from ..media.render import render_preview_frame
+
+    p = get_project(c, project_id)
+    dur = p["duration"] or 0
+    if not (0 <= body.start < body.end <= dur + 0.05):
+        raise InvalidInput("Start must be before end and within the video")
+    settings = c.settings.get()
+    opts = project_options(settings, with_campaign(c, p))
+    hook = (body.hook or "").strip()
+    clip = {
+        "id": "preview", "project_id": p["id"], "start": body.start, "end": min(body.end, dur), "title": body.title or plain(hook), "hook": plain(hook),
+        "category": None, "meta": {}, "analysis": {},
+        "edit": {"aspect_ratio": "9:16" if p.get("campaign_id") else opts["aspect_ratio"], "layout": opts["layout"], "caption_preset": opts["caption_preset"], "captions": True} | _manual_edit(body, hook),
+    }
+    if not hook:  # what the app would write from the clip's own words
+        words = [w.w for w in clip_words(c, p, clip)][:9]
+        clip["title"] = " ".join(words)
+    spec = render_spec(c, p, clip, for_preview=True)
+    t = max(0.0, min(body.t - body.start, spec.duration - 0.1))
+    if spec.hook is not None and spec.hook.design is not None:
+        spec.hook.duration = max(spec.hook.duration, t + 1.0)  # always show the hook while styling it
+    fd, name = tempfile.mkstemp(suffix=".jpg", dir=c.paths.temp_dir(project_id))
+    os.close(fd)
+    out = Path(name)
+    try:
+        render_preview_frame(spec, t, out)
+        data = out.read_bytes()
+    finally:
+        out.unlink(missing_ok=True)
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/projects/{project_id}/ai-prompt")

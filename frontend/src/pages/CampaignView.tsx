@@ -13,6 +13,8 @@ import { Alert, Bar, Modal, Spinner, StatusBadge, attempt, plural, useDialogs, u
 import { fmtCount, fmtDuration } from "../format";
 import { usePoll } from "../hooks";
 import type { Brief, Campaign, Platform } from "../types";
+import { byHand } from "../types";
+import { HookDesigner, isClassic } from "../components/hookDesigner";
 
 type Tab = "overview" | "queue" | "requirements" | "posting" | "brief";
 const TABS: [Tab, string][] = [
@@ -278,7 +280,7 @@ function OverviewTab({ camp, b, onServer, goTab, dirty, onSave }: { camp: Campai
   if (saved.type === "logo" || saved.logo.mode !== "none") steps.push({ done: !!saved.logo.has_file, label: saved.logo.mode === "template" ? "Upload the brand's template file" : "Upload and place the logo", tab: "requirements", action: "Do it" });
   if (saved.sound_rule.mode === "burn") steps.push({ done: saved.sounds.some((s) => s.has_file), label: "Upload the brand's sound file", tab: "requirements", action: "Do it" });
   if (saved.disclosure.text || saved.required_caption_text) steps.push({ done: true, label: `Caption ready (${[saved.disclosure.text, saved.required_caption_text ? "required text" : ""].filter(Boolean).join(" + ")})` });
-  if (!music) steps.push({ done: !!saved.style, label: "Style chosen", action: "Choose" });
+  if (!music && !byHand(saved)) steps.push({ done: !!saved.style, label: "Style chosen", action: "Choose" });
   const done = steps.filter((s) => s.done).length;
 
   return (
@@ -579,7 +581,7 @@ function AddVideos({ camp, onServer, goTab, dirty, onSave, onAdded }: { camp: Ca
       }
     }
     setBusy(null);
-    if (ok.length) toast(`${plural(ok.length, "video")} started. Finding clips now: see Videos below.`);
+    if (ok.length) toast(`${plural(ok.length, "video")} started. ${byHand(saved) ? "Open it below once it's ready and choose your clips." : "Finding clips now: see Videos below."}`);
     onServer(await api.campaign(camp.id));
     onAdded(ok);
   };
@@ -602,7 +604,7 @@ function AddVideos({ camp, onServer, goTab, dirty, onSave, onAdded }: { camp: Ca
       }
     }
     setBusy(null);
-    if (ok) toast(start ? `${plural(ok, "video")} added. Finding clips now: see Videos below.` : `${plural(ok, "video")} added, not started yet. Start them from Overview once the requirements look right.`);
+    if (ok) toast(start ? `${plural(ok, "video")} added. ${byHand(saved) ? "Open it below once it's ready and choose your clips." : "Finding clips now: see Videos below."}` : `${plural(ok, "video")} added, not started yet. Start them from Overview once the requirements look right.`);
     onServer(await api.campaign(camp.id));
     if (start) onAdded(ids);
     return ok;
@@ -615,7 +617,7 @@ function AddVideos({ camp, onServer, goTab, dirty, onSave, onAdded }: { camp: Ca
       if (r.errors.length) toast(`${r.errors.length} link(s) skipped: ${r.errors[0].error}`, "error");
       if (r.existing.length) toast(`${plural(r.existing.length, "link")} already in this campaign (“${r.existing[0].project.name}”), so not added again`);
       if (r.created.length)
-        toast(start ? `${plural(r.created.length, "link")} added. Downloading and finding clips now: see Videos below.` : `${plural(r.created.length, "link")} added, not started yet. Start them from Overview once the requirements look right.`);
+        toast(start ? `${plural(r.created.length, "link")} added. ${byHand(saved) ? "Open it below once it's downloaded and choose your clips." : "Downloading and finding clips now: see Videos below."}` : `${plural(r.created.length, "link")} added, not started yet. Start them from Overview once the requirements look right.`);
       setLinks("");
       onServer(await api.campaign(camp.id));
       if (start) onAdded([...r.created.map((p) => p.id), ...r.existing.map((e) => e.project.id)]);
@@ -635,7 +637,13 @@ function AddVideos({ camp, onServer, goTab, dirty, onSave, onAdded }: { camp: Ca
         <span className="small muted">Clips are made with this campaign's requirements and style</span>
       </div>
       <div className="card-body stack">
-        {settings?.picker === "claude" && (
+        {byHand(saved) && (
+          <div className="alert info not-started-bar">
+            <Icon name="scissors" />
+            <div className="alert-body small">You choose the clips here. Add a video, open it once it's ready, and set each clip's start, end and hook.</div>
+          </div>
+        )}
+        {settings?.picker === "claude" && saved.type !== "logo" && !byHand(saved) && (
           <div className="alert info not-started-bar">
             <Icon name="sparkles" />
             <div className="alert-body small">Claude Desktop picks the clips (Settings → Who picks clips). New videos are analysed, then wait for you to ask Claude to clip them.</div>
@@ -689,7 +697,7 @@ function AddVideos({ camp, onServer, goTab, dirty, onSave, onAdded }: { camp: Ca
             </div>
             <h3>Drop videos here or click to browse</h3>
             <p className="muted small" style={{ marginTop: 6 }}>
-              One or several files. Each starts finding clips right away.
+              {byHand(saved) ? "One or several files. Each is transcribed for captions, then waits for you to choose clips." : "One or several files. Each starts finding clips right away."}
             </p>
             <input
               ref={input}
@@ -719,19 +727,19 @@ function AddVideos({ camp, onServer, goTab, dirty, onSave, onAdded }: { camp: Ca
             <MiniPhone s={st} small />
             <div style={{ minWidth: 0 }}>
               <div className="small">
-                <b>Style: {st.label}</b>
-                {!saved.style && <span className="tiny muted"> (default)</span>}
+                <b>{byHand(saved) ? "Captions, hook and logo only" : `Style: ${st.label}`}</b>
+                {!saved.style && !byHand(saved) && <span className="tiny muted"> (default)</span>}
               </div>
-              <div className="tiny muted">{describeStyle(st.key, saved.intensity || null)}</div>
+              <div className="tiny muted">{byHand(saved) ? "No automatic cuts, zooms, music or sound effects" : describeStyle(st.key, saved.intensity || null)}</div>
               <div className="tiny muted">
                 Framing: <b>{framingLabel}</b> · Captions: <b>{captionLabel}</b>
               </div>
             </div>
           </div>
           <div className="row">
-            <span className="small muted">Up to {maxClips} clips per video</span>
+            {!byHand(saved) && <span className="small muted">Up to {maxClips} clips per video</span>}
             <button className="btn sm" onClick={() => setStyleOpen(true)}>
-              Change style
+              {byHand(saved) ? "Captions and framing" : "Change style"}
             </button>
             <Link className="btn sm ghost" to={`/new?campaign=${camp.id}`} title="The full form, with every setting">
               More options
@@ -748,12 +756,12 @@ function AddVideos({ camp, onServer, goTab, dirty, onSave, onAdded }: { camp: Ca
           added={!!pending.projects}
           summary={[
             ["Clip length", saved.min_duration || saved.max_duration ? `${saved.min_duration ?? "any"}–${saved.max_duration ?? "any"} seconds (campaign)` : `${settings?.duration_preset ?? "15-30"} seconds (your default in Settings)`],
-            ["Clips per video", `up to ${maxClips}, weak moments skipped`],
-            ["Style", `${st.label} · ${(saved.intensity || st.intensity)} editing`],
+            ["Clips", byHand(saved) ? "you choose each one on the video's page" : `up to ${maxClips} per video, weak moments skipped`],
+            ["Style", byHand(saved) ? "captions, hook and logo only (no cuts, zooms or sound effects)" : `${st.label} · ${(saved.intensity || st.intensity)} editing`],
             ["Framing", framingLabel],
             ["Captions", `${captionLabel}${saved.caption_position != null ? ` · ${Math.round(saved.caption_position * 100)}% down` : ""}${saved.logo.mode !== "none" ? ", kept clear of the logo" : ""}`],
             ["End text", saved.end_text.enabled && saved.end_text.text.trim() ? `“${saved.end_text.text}” for the last ${saved.end_text.duration}s` : "off"],
-            ["Title text", saved.type === "music" || !saved.hook_overlay.enabled ? "off" : saved.hook_overlay.text ? `“${saved.hook_overlay.text}” on every clip` : "written for each clip"],
+            ["Title text", saved.type === "music" || !saved.hook_overlay.enabled ? "off" : saved.hook_overlay.text ? `“${saved.hook_overlay.text}” on every clip` : byHand(saved) ? "yours for each clip" : "written for each clip"],
             ["Logo", saved.logo.mode === "none" ? "none" : saved.logo.has_file ? (saved.logo.mode === "template" ? "brand's template file" : "placed as set on Requirements") : "missing"],
             ["Caption", [saved.disclosure.in_caption && saved.disclosure.text, saved.required_caption_text && "required text"].filter(Boolean).join(" + ") || "hook + hashtags"],
           ]}
@@ -805,12 +813,13 @@ function StartDialog({
   dirty?: boolean;
 }) {
   const b = camp.brief;
+  const hand = byHand(b);
   const missing: string[] = [];
   if ((b.type === "logo" || b.logo.mode !== "none") && !b.logo.has_file) missing.push(b.logo.mode === "template" ? "the brand's logo template file" : "the logo file");
   if (b.sound_rule.mode === "burn" && !b.sounds.some((x) => x.has_file)) missing.push("the brand's sound file");
   return (
     <Modal
-      title={`Make clips from ${plural(count, kind === "file" ? "video" : "link")}?`}
+      title={hand ? `Prepare ${plural(count, kind === "file" ? "video" : "link")} for clipping?` : `Make clips from ${plural(count, kind === "file" ? "video" : "link")}?`}
       onClose={onCancel}
       actions={
         <>
@@ -821,7 +830,7 @@ function StartDialog({
             Change requirements first
           </button>
           <button className="btn primary" onClick={onStart}>
-            <Icon name="zap" /> Start making clips
+            <Icon name="zap" /> {hand ? "Get ready to clip" : "Start making clips"}
           </button>
         </>
       }
@@ -1007,6 +1016,30 @@ function RequirementsTab({ camp, b, set, setSub, onServer }: { camp: Campaign; b
       </div>
       <div className="stack lg">
         <LogoCard camp={camp} b={b} setSub={setSub} onServer={onServer} />
+        {b.type === "logo" && (
+          <section className="card">
+            <div className="card-body tight">
+              <div className="q-row">
+                <div className="q">
+                  <b>Who chooses the clips?</b>
+                  <span>
+                    {byHand(b)
+                      ? "You do: set each clip's start and end on the video's page. The app adds only captions, the hook and the logo."
+                      : "The app finds them with its own rules. Logo campaigns never use Claude."}
+                  </span>
+                </div>
+                <div className="seg">
+                  <button className={byHand(b) ? "active" : ""} onClick={() => set("clip_choice", "hand")}>
+                    Me
+                  </button>
+                  <button className={!byHand(b) ? "active" : ""} onClick={() => set("clip_choice", "auto")}>
+                    The app
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
         <section className="card">
           <div className="card-head">
             <h2>
@@ -1022,7 +1055,7 @@ function RequirementsTab({ camp, b, set, setSub, onServer }: { camp: Campaign; b
               <span className="muted">seconds</span>
             </div>
             {b.min_duration && b.max_duration && b.min_duration >= b.max_duration ? <Alert kind="warn">The minimum must be shorter than the maximum.</Alert> : null}
-            <span className="explain">Clips are found and cut to fit. Leave empty for no limit.</span>
+            <span className="explain">{byHand(b) ? "You choose each clip's length; these limits are only checked. Leave empty for no limit." : "Clips are found and cut to fit. Leave empty for no limit."}</span>
           </div>
         </section>
         {!music && <TextOnVideoCard b={b} set={set} setSub={setSub} lookY={lookY} />}
@@ -1037,7 +1070,7 @@ function RequirementsTab({ camp, b, set, setSub, onServer }: { camp: Campaign; b
                 <b>
                   Add our own background music or sound effects? <HelpTip topic="extras" />
                 </b>
-                <span>{extrasAllowed ? "Clips may get quiet music and small sound effects, depending on the style." : b.allow_music ? "Sound effects stay off for every clip." : b.allow_sfx ? "Background music stays off for every clip." : "Both stay off for every clip."}</span>
+                <span>{extrasAllowed ? (byHand(b) ? "Clips you choose get none unless you add them in the clip editor." : "Clips may get quiet music and small sound effects, depending on the style.") : b.allow_music ? "Sound effects stay off for every clip." : b.allow_sfx ? "Background music stays off for every clip." : "Both stay off for every clip."}</span>
               </div>
               <div className="seg">
                 <button className={extrasAllowed ? "active" : ""} onClick={() => (set("allow_music", true), set("allow_sfx", true))}>
@@ -1188,9 +1221,15 @@ function TextOnVideoCard({ b, set, setSub, lookY }: { b: Brief; set: SetFn; setS
           <>
             <TitleTextChoice b={b} setSub={setSub} />
             <div className="field" style={{ paddingBottom: 12 }}>
-              <label htmlFor="hook-dur">Title text shows for {b.hook_overlay.duration}s</label>
-              <input id="hook-dur" type="range" min={1.5} max={8} step={0.5} value={b.hook_overlay.duration} onChange={(ev) => setSub("hook_overlay", { duration: +ev.target.value })} />
+              <span className="label-text">Title text style</span>
+              <HookDesigner value={b.hook_overlay.design} onChange={(design) => setSub("hook_overlay", { design })} sample={b.hook_overlay.text.replace("{title}", "this moment")} allowClassic />
             </div>
+            {(isClassic(b.hook_overlay.design) || !b.hook_overlay.design?.whole_clip) && (
+              <div className="field" style={{ paddingBottom: 12 }}>
+                <label htmlFor="hook-dur">Title text shows for {b.hook_overlay.duration}s</label>
+                <input id="hook-dur" type="range" min={1.5} max={8} step={0.5} value={b.hook_overlay.duration} onChange={(ev) => setSub("hook_overlay", { duration: +ev.target.value })} />
+              </div>
+            )}
           </>
         )}
         <div className="q-row">
@@ -1282,6 +1321,35 @@ function TitleTextChoice({ b, setSub }: { b: Brief; setSub: SetSubFn }) {
   );
 }
 
+/** Keep this campaign's logo and settings, so the next logo campaign starts already set up. */
+function SaveTemplate({ camp, unsaved }: { camp: Campaign; unsaved: boolean }) {
+  const toast = useToast();
+  const [name, setName] = useState(camp.name.slice(0, 100));
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    await attempt(toast, async () => {
+      const t = await api.saveLogoTemplate(camp.id, name.trim());
+      toast(`Saved “${t.name}”. New logo campaigns can start from it.`);
+    });
+    setBusy(false);
+  };
+  return (
+    <div className="field">
+      <label htmlFor="template-name">Save as a logo template</label>
+      <div className="row wrap">
+        <input id="template-name" className="input" style={{ flex: 1, minWidth: 220 }} maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
+        <button className="btn sm" onClick={save} disabled={busy || unsaved || !name.trim()}>
+          {busy ? <Spinner /> : <Icon name="check" />} Save template
+        </button>
+      </div>
+      <span className="small muted">
+        {unsaved ? "Save your changes first, then save the template." : "Keeps the logo, where it sits, clip length, captions and rules. Saving with the same name updates it."}
+      </span>
+    </div>
+  );
+}
+
 function LogoCard({ camp, b, setSub, onServer }: { camp: Campaign; b: Brief; setSub: SetSubFn; onServer: (c: Campaign) => void }) {
   const toast = useToast();
   const { confirm } = useDialogs();
@@ -1367,6 +1435,7 @@ function LogoCard({ camp, b, setSub, onServer }: { camp: Campaign; b: Brief; set
               <input id="logo-size" type="range" min={0.08} max={1} step={0.01} value={logo.width} onChange={(e) => setSub("logo", { width: +e.target.value })} />
             </div>
           )}
+          {logo.has_file && <SaveTemplate camp={camp} unsaved={JSON.stringify(camp.brief) !== JSON.stringify(b)} />}
           {logo.mode === "free" && (
             <div className="field">
               <label>See-through: {Math.round((1 - logo.opacity) * 100)}%</label>

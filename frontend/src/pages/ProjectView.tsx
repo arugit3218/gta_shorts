@@ -12,6 +12,7 @@ import { NeedsYouList, PickBanner, PickChips, SkippedDrawer, waitingForClaude } 
 import { fmtDuration, fmtTime } from "../format";
 import { clipOrder, useHotkeys, usePoll } from "../hooks";
 import type { Clip, Project, Recipe } from "../types";
+import { HandClipper } from "../components/handClipper";
 
 const PROJECT_KEYS: [string, string][] = [
   ["j / k", "Next / previous clip"],
@@ -161,8 +162,9 @@ export default function ProjectView() {
       toast((e as Error).message, "error");
     }
   };
-  // starting fresh (or after a failure with nothing to lose) needs no questions
-  const reprocess = () => (p.clip_count === 0 ? startNow() : setReprocessing(true));
+  // starting fresh (or after a failure with nothing to lose) needs no questions; clips chosen by hand are never replaced
+  const hand = !!p.by_hand && !montage;
+  const reprocess = () => (p.clip_count === 0 || hand ? startNow(hand) : setReprocessing(true));
   const cancel = async () => {
     if (!p.job) return;
     try {
@@ -287,22 +289,26 @@ export default function ProjectView() {
               <button className="btn sm" disabled={p.clip_count === 0} onClick={() => setRecipe("all")} title="Apply a saved look (captions, polish, finishing) to every clip">
                 <Icon name="zap" /> Apply recipe
               </button>
-              <button className="btn sm" onClick={() => setAddClip(true)} title="Make a clip from your own in/out points">
-                <Icon name="scissors" /> Add clip
-              </button>
-              <button className="btn sm" onClick={() => setAiPicks(true)} title="Get a second opinion from any AI chat">
-                <Icon name="sparkles" /> AI picks
-              </button>
+              {!hand && (
+                <>
+                  <button className="btn sm" onClick={() => setAddClip(true)} title="Make a clip from your own in/out points">
+                    <Icon name="scissors" /> Add clip
+                  </button>
+                  <button className="btn sm" onClick={() => setAiPicks(true)} title="Get a second opinion from any AI chat">
+                    <Icon name="sparkles" /> AI picks
+                  </button>
+                </>
+              )}
             </>
           )}
           {!active && (
             <button
               className="btn sm"
-              onClick={() => (p.status === "new" && !montage ? nav(`/new?setup=${p.id}`) : reprocess())}
+              onClick={() => (p.status === "new" && !montage && !hand ? nav(`/new?setup=${p.id}`) : reprocess())}
               disabled={!p.source_available && p.source_type !== "url"}
               title={!p.source_available && p.source_type !== "url" ? "The source video file is missing (deleted or moved), so this video can't be processed again. Upload it again as a new video." : undefined}
             >
-              <Icon name="refresh" /> {p.status === "new" ? (montage ? "Start" : "Choose settings") : montage ? "Re-make all variants" : "Re-process"}
+              <Icon name="refresh" /> {p.status === "new" ? (montage ? "Start" : hand ? "Get ready to clip" : "Choose settings") : montage ? "Re-make all variants" : "Re-process"}
             </button>
           )}
           <button className="btn sm danger" onClick={() => setConfirmDelete(true)}>
@@ -349,10 +355,11 @@ export default function ProjectView() {
       )}
       {p.status === "cancelled" && <Alert kind="warn" title="Processing was cancelled">Click Re-process to start again. Finished steps (download, transcript) are reused.</Alert>}
       {p.status === "ready" && (p.job?.stages?.score?.message?.includes("not padding") || p.job?.stages?.score?.message?.includes("you asked for")) && <Alert kind="info">{p.job.stages.score.message}</Alert>}
-      {!montage && <PickBanner project={p} onChanged={() => (proj.reload(), clips.reload())} />}
+      {!montage && !hand && <PickBanner project={p} onChanged={() => (proj.reload(), clips.reload())} />}
+      {hand && p.status === "ready" && !active && <HandClipper project={p} clips={all} onAdded={() => (clips.reload(), proj.reload())} onReprocess={() => startNow(true)} />}
       {!montage && p.pick_state && p.pick_state !== "none" && <NeedsYouList clips={all} />}
       {!montage && p.pick_state && p.pick_state !== "none" && <SkippedDrawer projectId={p.id} onRestored={() => clips.reload()} />}
-      {p.status === "ready" && !montage && all.length === 0 && clips.data && !waitingForClaude(p) && (
+      {p.status === "ready" && !montage && !hand && all.length === 0 && clips.data && !waitingForClaude(p) && (
         <Empty icon="scissors" title="No clips were found in this video">
           <p className="small muted" style={{ maxWidth: 480, margin: "0 auto 12px" }}>
             No moment scored above the minimum quality. Make one yourself, ask an AI chat to pick moments, or re-process with a lower “Minimum score” (Settings → Basics).
@@ -505,7 +512,15 @@ export default function ProjectView() {
         </Alert>
       )}
 
-      {p.status === "new" && !montage && (
+      {p.status === "new" && hand && (
+        <Empty icon="scissors" title="Not started">
+          <p className="small muted">The video is downloaded and its words are transcribed for captions. Then you choose the clips.</p>
+          <button className="btn primary" style={{ marginTop: 8 }} onClick={() => startNow()}>
+            <Icon name="zap" /> Get ready to clip
+          </button>
+        </Empty>
+      )}
+      {p.status === "new" && !montage && !hand && (
         <Empty icon="play" title="Not started">
           <p className="small muted">This video was added but hasn't been processed yet.</p>
           <div className="row" style={{ justifyContent: "center", marginTop: 8 }}>

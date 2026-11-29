@@ -22,7 +22,7 @@ class FakeClient:
 
 def test_tools_and_images():
     t = tools_for_api()
-    assert len(t) == 9 and all({"name", "description", "input_schema"} == set(x) for x in t)
+    assert len(t) == 10 and all({"name", "description", "input_schema"} == set(x) for x in t)
     c = result_content({"text": "hi", "images": [{"data": "AAAA", "mime": "image/jpeg", "w": 1, "h": 1}]})
     assert c[1] == {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "AAAA"}}
 

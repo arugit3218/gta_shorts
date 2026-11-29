@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from ..config import AspectRatio, DurationPreset, Layout
+from ..media.hooks import HookDesign
 
 
 class CaptionStyleOverrides(BaseModel):
@@ -139,12 +140,31 @@ class BulkClipEdit(BaseModel):
 
 
 
+class EraseBox(BaseModel):
+    """An existing logo or watermark to take out of the source picture (fractions of the source frame)."""
+
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    w: float = Field(gt=0.004, le=1)
+    h: float = Field(gt=0.004, le=1)
+    mode: Literal["fill", "blur"] = "fill"
+    t0: float | None = Field(None, ge=0)  # only from / until this time of the video (None = the whole clip)
+    t1: float | None = Field(None, ge=0)
+
+
 class ManualClip(BaseModel):
     start: float = Field(ge=0)
     end: float = Field(ge=0)
     title: str | None = Field(None, max_length=200)
     snap: bool = True
     render: bool = True
+    hook: str | None = Field(None, max_length=160)  # the hook title; empty = written from what's said
+    hook_design: HookDesign | None = None
+    erase: list[EraseBox] = Field(default_factory=list, max_length=8)
+
+
+class ClipPreview(ManualClip):
+    t: float = Field(ge=0)  # the moment of the video to show
 
 
 class AiPicks(BaseModel):
@@ -170,6 +190,7 @@ class HookOverlayEdit(BaseModel):
     text: str | None = Field(None, max_length=160)
     duration: float | None = Field(None, ge=1, le=10)
     style: Literal["box", "dark", "yellow", "banner", "bold", "outline"] | None = None
+    design: HookDesign | None = None
 
 
 class EndTextEdit(BaseModel):
@@ -206,6 +227,7 @@ class ClipEdit(BaseModel):
     blur_burned: Literal["auto", "off"] | None = None
     hook_overlay: HookOverlayEdit | None = None
     end_text: EndTextEdit | None = None
+    erase: list[EraseBox] | None = Field(None, max_length=8)
     logo: bool | None = None
     disclosure: bool | None = None
     sound_id: str | None = Field(None, max_length=40)

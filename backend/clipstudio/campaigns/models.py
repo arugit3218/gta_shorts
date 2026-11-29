@@ -12,6 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from ..media.hooks import HookDesign
+
 CampaignType = Literal["clipping", "logo", "music", "ugc"]
 Platform = Literal["reels", "shorts"]
 LogoZone = Literal["any", "top_half", "bottom_half", "top", "middle", "bottom", "top_left", "top_right", "bottom_left", "bottom_right"]
@@ -68,6 +70,7 @@ class HookOverlay(BaseModel):
     duration: float = Field(3.5, ge=1, le=10)
     # "" = written per clip from what's said; otherwise this text on every clip ({title} = the clip's title)
     text: str = Field("", max_length=120)
+    design: HookDesign | None = None  # font and look chosen in the hook designer; None = the classic styles
 
 
 EndStyle = Literal["box", "dark", "yellow", "banner", "bold", "outline"]
@@ -126,6 +129,10 @@ class Brief(BaseModel):
     style: str = Field("", max_length=40)
     intensity: Literal["", "clean", "balanced", "punchy"] = ""
     max_clips: int | None = Field(None, ge=1, le=30)
+    # who chooses the clips. "hand": you set each clip's start and end, and the app only adds captions, the
+    # hook and the logo; nothing is picked by Claude or the rules. "auto": the app picks. "" = the type's
+    # usual way: by hand for logo campaigns, automatic for the others.
+    clip_choice: Literal["", "hand", "auto"] = ""
     # optional overrides of the style's framing and caption look ("" = what the style uses)
     layout: Literal["", "auto", "center", "blur", "split", "stream"] = ""
     caption_preset: str = Field("", max_length=40)
@@ -157,6 +164,9 @@ class Brief(BaseModel):
     @classmethod
     def _clean_list(cls, v: list[str]) -> list[str]:
         return list(dict.fromkeys(x.strip()[:300] for x in v if x and x.strip()))
+
+    def by_hand(self) -> bool:
+        return self.clip_choice == "hand" or (self.clip_choice == "" and self.type == "logo")
 
     def effective_duration(self) -> tuple[float | None, float | None]:
         return self.min_duration, self.max_duration

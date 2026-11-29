@@ -60,6 +60,12 @@ CREATE TABLE IF NOT EXISTS campaigns (
     status TEXT NOT NULL DEFAULT 'active', -- active | archived
     created_at REAL NOT NULL, updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS logo_templates (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    brief TEXT NOT NULL DEFAULT '{}',    -- a logo campaign's reusable setup (campaigns/templates.py)
+    created_at REAL NOT NULL, updated_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS exports (
     id TEXT PRIMARY KEY,
     clip_id TEXT NOT NULL,

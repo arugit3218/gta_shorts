@@ -54,12 +54,13 @@ def grab(path: Path, t: float) -> Image.Image | None:
 
 
 def composite(columns: list[dict], ctx, project: dict, deadline: float = TIMEOUT) -> tuple[bytes, int, int]:
-    """``columns``: up to 4 dicts {label, times: [start, peak, end]}. Returns (JPEG bytes, width, height)."""
-    img = Image.new("RGB", (GRID_W, GRID_H), (24, 24, 28))
+    """``columns``: up to 4 dicts {label, times: [start, peak, end], rows?: row labels}. Returns (JPEG bytes, width, height)."""
+    n_rows = max(len(col["times"]) for col in columns[:COLS])
+    img = Image.new("RGB", (GRID_W, CELL_H * n_rows), (24, 24, 28))
     draw = ImageDraw.Draw(img)
     jobs = {}
     for c, col in enumerate(columns[:COLS]):
-        for r, t in enumerate(col["times"][:ROWS]):
+        for r, t in enumerate(col["times"]):
             src = source_for(ctx, project, t)
             if src is not None:
                 jobs[LIGHT.submit(grab, src[0], t - src[1])] = (c, r, t)
@@ -72,17 +73,18 @@ def composite(columns: list[dict], ctx, project: dict, deadline: float = TIMEOUT
             img.paste(frame, (c * CELL_W, r * CELL_H))
             filled.add((c, r))
     for c, col in enumerate(columns[:COLS]):
-        for r, t in enumerate(col["times"][:ROWS]):
+        names = col.get("rows") or ("start", "peak", "end")
+        for r, t in enumerate(col["times"]):
             x, y = c * CELL_W, r * CELL_H
             if (c, r) not in filled:
                 draw.text((x + 12, y + CELL_H // 2 - 6), "no picture on disk for this part", fill=(160, 160, 160))
-            label = f"{col['label']} {('start', 'peak', 'end')[r]} {mmss(t)}"
+            label = f"{col['label']} {names[r]} {mmss(t)}"
             draw.rectangle((x, y, x + 8 + 7 * len(label), y + 16), fill=(0, 0, 0))
             draw.text((x + 4, y + 3), label, fill=(255, 230, 80))
             draw.rectangle((x, y, x + CELL_W - 1, y + CELL_H - 1), outline=(60, 60, 70))
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=72)
-    return buf.getvalue(), GRID_W, GRID_H
+    return buf.getvalue(), GRID_W, CELL_H * n_rows
 
 
 def image_tokens() -> int:

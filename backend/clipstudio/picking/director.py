@@ -23,6 +23,7 @@ import secrets
 import threading
 import time
 from collections import deque
+from pathlib import Path
 
 from ..db import new_id
 from . import persist
@@ -48,6 +49,8 @@ TITLE_MAX, HOOK_WORDS, WHY_WORDS = 70, 12, 20
 OPEN_STATES = ("waiting", "judging", "partly_picked")
 # Taking, renewing and ending a lease are serialised: tool calls, the app's buttons and the timer all do it.
 _LEASE_LOCK = threading.RLock()
+EDGE_OUT, EDGE_IN = 0.4, 0.15  # get_frames edges: how far outside and inside a clip's start and end
+EDGE_ROWS = ("before start", "first frame", "last frame", "after end")
 
 
 class DirectorError(Exception):
@@ -259,8 +262,16 @@ class DirectorService:
             self._grant = (p["id"], key, new)
             return self._project(p["id"])
 
+    def _by_hand(self, p: dict) -> bool:
+        from ..campaigns.service import campaign_brief
+
+        _, brief = campaign_brief(self.ctx, p)
+        return brief is not None and (brief.type == "logo" or brief.by_hand())  # logo campaigns never need Claude
+
     def _held(self, vid: str, session: str, key: str | None = None) -> dict:
         p = self._project(vid)
+        if self._by_hand(p):
+            raise DirectorError("This video's campaign doesn't use Claude: its clips are made in ClipStudio. Use list_work.")
         if p.get("pick_state") not in OPEN_STATES:
             raise DirectorError(f"This video is {p.get('pick_state') or 'not set up for Claude'}; nothing to judge. Use list_work.")
         return self._lease(p, session, key)
@@ -270,6 +281,8 @@ class DirectorService:
         now = time.time()
         rows, held = [], []
         for p in self.ctx.db.query("SELECT * FROM projects WHERE pick_state IN ('waiting','judging','partly_picked') ORDER BY created_at"):
+            if self._by_hand(p):
+                continue
             if p.get("lease_session") and (p.get("lease_until") or 0) > now:
                 held.append(time.strftime("%H:%M", time.localtime(p["lease_until"])))
                 continue
@@ -426,7 +439,13 @@ class DirectorService:
             eo = next((o for o in m.end_opts if o.id == m.meta.get("default_end", "e0")), None)
             a, b = (so.t if so else m.t0), (eo.t if eo else m.t1)
             pk = m.meta.get("peak_t") or (a + b) / 2
-            cols.append({"label": cid, "times": [a + 0.5, pk, b - 0.5]})
+            clip = self.ctx.db.one("SELECT start, \"end\" FROM clips WHERE project_id = ? AND candidate_id = ? ORDER BY created_at DESC LIMIT 1", (p["id"], cid))
+            if clip:  # what will render, not the card's defaults
+                a, b = clip["start"], clip["end"]
+            if args.get("edges"):
+                cols.append({"label": cid, "times": [max(0.0, a - EDGE_OUT), a + EDGE_IN, b - EDGE_IN, b + EDGE_OUT], "rows": EDGE_ROWS})
+            else:
+                cols.append({"label": cid, "times": [a + 0.5, pk, b - 0.5]})
             facts.append(f"{cid} {mmss(a)}-{mmss(b)} {b - a:.0f}s | peak {mmss(pk)} | words {sum(1 for w in inp.transcript.words if a <= w.s < b)}")
         for pid in args.get("peaks") or []:
             if pid not in peaks:
@@ -445,7 +464,27 @@ class DirectorService:
         for i in range(0, len(cols), 4):
             data, w, h = composite(cols[i : i + 4], self.ctx, p, deadline=max(1.0, t_end - time.time()))
             images.append({"data": base64.b64encode(data).decode(), "mime": "image/jpeg", "w": w, "h": h})
-        return {"text": "FRAMES (columns = candidates; rows = start, peak, end)\n" + "\n".join(facts), "images": images, "data": {"video": p["id"]}}
+        rows = "before start, first frame, last frame, after end (before/after should show a different moment)" if args.get("edges") else "start, peak, end"
+        return {"text": f"FRAMES (columns = candidates; rows = {rows})\n" + "\n".join(facts), "images": images, "data": {"video": p["id"]}}
+
+    def t_get_shots(self, args: dict, session: str) -> dict:
+        from .shots import PER_SHEET, load_or_detect, sheet, shot_lines, thumbnails
+
+        p = self._held(args["video"], session, args.get("key"))
+        shots = load_or_detect(self.ctx, p)
+        if not shots:
+            return {"text": "No picture of the whole video is on disk, so shots can't be found. Use cards, sentences or peaks.", "data": {"video": p["id"]}}
+        thumbs = thumbnails(self.ctx, p)
+        pages = (len(shots) + PER_SHEET - 1) // PER_SHEET
+        page = min(max(1, int(args.get("page") or 1)), pages)
+        inp = load_inputs(self.ctx, p)
+        head = (f"SHOTS page {page} of {pages} ({len(shots)} shots; #number start length | sentences said). "
+                "A moment is one or more consecutive shots (play, replay, crowd, reaction). Pick it whole with shots=[first, last].")
+        images = []
+        if thumbs is not None:
+            data, w, h = sheet(shots, thumbs, page - 1)
+            images.append({"data": base64.b64encode(data).decode(), "mime": "image/jpeg", "w": w, "h": h})
+        return {"text": head + "\n" + fence("SHOTS", shot_lines(shots, inp.structure.sentences, page - 1)), "images": images, "data": {"video": p["id"], "pages": pages, "shots": len(shots)}}
 
     # ---- verdicts -----------------------------------------------------------------------------
     def t_save_verdicts(self, args: dict, session: str) -> dict:
@@ -496,6 +535,10 @@ class DirectorService:
                 else:
                     accepted += 1
                 fixed += out.get("fixed", [])
+            elif kind == "drop":
+                gone = self._drop_clip(p, m, v.get("code"))
+                if gone:
+                    fixed.append({"id": m.id, "what": "its clip was removed"})
             elif kind == "retitle":
                 clip = ctx.db.one("SELECT * FROM clips WHERE project_id = ? AND candidate_id = ?", (p["id"], m.id))
                 if clip:
@@ -650,6 +693,23 @@ class DirectorService:
         persist.link_clip(self.ctx.db, p["id"], cid, ids[0])
         return ids[0]
 
+    def _drop_clip(self, p: dict, m: Moment, code: str | None) -> bool:
+        """A dropped card's clip goes too, unless the user posted or approved it."""
+        from ..campaigns.posting import posted_ids
+        from .learn import record_ctx
+
+        clip = self.ctx.db.one("SELECT * FROM clips WHERE project_id = ? AND candidate_id = ? AND json_extract(analysis, '$.origin') = 'claude'", (p["id"], m.id))
+        if clip is None or clip["status"] == "approved" or clip["id"] in posted_ids(self.ctx.db):
+            return False
+        record_ctx(self.ctx, clip["id"], "deleted", before={"start": clip["start"], "end": clip["end"]}, after={"reason": f"Claude dropped {m.id} ({code})"}, actor="claude")
+        self.ctx.db.execute("DELETE FROM clips WHERE id = ?", (clip["id"],))
+        for path in (clip.get("render_path"), clip.get("thumb_path")):
+            if path:
+                Path(path).unlink(missing_ok=True)
+        persist.drop_clip(self.ctx.db, p["id"], m.id, clip["id"], f"dropped ({code})")
+        m.meta.pop("clip_id", None)
+        return True
+
     def _update_clip(self, clip: dict, upd: dict, analysis: dict | None = None) -> None:
         from .learn import record_ctx
 
@@ -679,6 +739,15 @@ class DirectorService:
             ref = f"s:{a}:{b}"
             t0, t1 = _sent_start(bc, a), _sent_end(bc, b - 1)
             label = f"S{a}-S{b - 1}"
+        elif "shots" in pk:
+            from .shots import load_or_detect
+
+            shots = load_or_detect(self.ctx, p) or []
+            a, b = sorted(int(x) for x in pk["shots"])
+            if not shots or b >= len(shots):
+                return {"rejected": {"id": f"#{a}-#{b}", "reason": f"shot range outside the video (#0-#{len(shots) - 1})" if shots else "this video has no shot list"}}
+            t0, t1 = shots[a].t0, shots[b].t1
+            ref, label = f"sh:{a}:{b}", f"#{a}-#{b}"
         elif "peak" in pk:
             peaks = {pid: t for pid, t, _ in peak_ids(st)}
             if pk["peak"] not in peaks:
@@ -696,7 +765,7 @@ class DirectorService:
             ref, label = f"t:{t0:.1f}:{t1:.1f}", f"{mmss(t0)}-{mmss(t1)}"
             fixed.append({"id": label, "what": "times snapped to word boundaries (send S-numbers or peak ids next time)"})
         else:
-            return {"rejected": {"id": "pick", "reason": "a pick needs s0+s1, peak, or t0+t1"}}
+            return {"rejected": {"id": "pick", "reason": "a pick needs s0+s1, shots, peak, or t0+t1"}}
         s0, s1 = st.sentence_range(t0, t1)
         prop = Proposal(t0, t1, "claude", "text" if s0 >= 0 else "audio", 1.0, f"Claude pick {label}", meta={"pick": ref})
         twin = next((m for m in moments if overlap_frac(m.t0, m.t1, t0, t1) >= 0.5), None)
@@ -712,7 +781,7 @@ class DirectorService:
         ny = None
         if t1 - t0 > hi + 0.05 or t1 - t0 < 0.8 * lo:
             ny = {"id": m.id, "reason": f"{t1 - t0:.0f}s is outside {lo:.0f}-{hi:.0f}s", "suggest": "trim by hand"}
-        analysis = {"picker": "claude", "found_by": ["claude"], "claude": {"why": pk.get("why") or "", "code": None, "session": session, "round": rnd, "verdict": "pick", "ref": ref}, **({"needs_you": {"reason": ny["reason"], "suggest": ny["suggest"]}} if ny else {})}
+        analysis = {"picker": "claude", "found_by": ["claude"], "claude": {"why": pk.get("why") or "", "code": None, "session": session, "round": rnd, "verdict": "pick", "ref": ref}, **({"shots": [int(x) for x in sorted(pk["shots"])]} if "shots" in pk else {}), **({"needs_you": {"reason": ny["reason"], "suggest": ny["suggest"]}} if ny else {})}
         self._upsert(p, inp, m.id, ref, t0, t1, pk.get("title"), pk.get("hook"), analysis, session)
         far_tokens = []
         if far:
@@ -755,12 +824,20 @@ class DirectorService:
                 if o is None:
                     raise DirectorError(f"Unknown option {val} for this clip")
                 upd[edge] = o.t
+            elif re.fullmatch(r"#\d{1,3}", val):
+                from .shots import load_or_detect
+
+                shots = load_or_detect(ctx, p) or []
+                k = int(val[1:])
+                if k >= len(shots):
+                    raise DirectorError(f"Unknown shot {val}" + (f" (#0-#{len(shots) - 1})" if shots else ": this video has no shot list"))
+                upd[edge] = shots[k].t0 if edge == "start" else shots[k].t1
             elif re.fullmatch(r"[+-]\d{1,2}", val):
                 k = st.sentence_at(clip[edge] + (0.2 if edge == "start" else -0.2)) + int(val)
                 k = max(0, min(len(st.sentences) - 1, k))
                 upd[edge] = _sent_start(bc, k) if edge == "start" else _sent_end(bc, k)
             else:
-                raise DirectorError('start/end must be an option id (s1, e0) or a sentence shift like "-2"')
+                raise DirectorError('start/end must be an option id (s1, e0), a sentence shift like "-2", or a shot like "#12"')
         for k in ("title", "hook"):
             if ch.get(k):
                 upd[k] = ch[k] if k == "title" else _clip_words(ch[k], HOOK_WORDS)
@@ -823,4 +900,5 @@ class DirectorService:
         else:
             raise DirectorError("Give a url or a path.")
         job = ctx.db.one("SELECT id FROM jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT 1", (pub["id"],))
-        return {"text": f"Added to {camp['name']}: video {pub['id']}, job {job['id'] if job else '?'}. It shows in list_work when its cards are ready.", "data": {"video": pub["id"], "job": job["id"] if job else None}}
+        later = "Its clips are made in ClipStudio; there's nothing to judge." if self._by_hand(self._project(pub["id"])) else "It shows in list_work when its cards are ready."
+        return {"text": f"Added to {camp['name']}: video {pub['id']}, job {job['id'] if job else '?'}. {later}", "data": {"video": pub["id"], "job": job["id"] if job else None}}

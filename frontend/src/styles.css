@@ -650,3 +650,28 @@ tr.picked td { background: var(--accent-soft); }
 .video-row.fresh { background: var(--accent-soft); border-radius: var(--radius-sm); transition: background 0.6s; }
 .not-started-bar .alert-body { flex: 1; min-width: 0; }
 .stats-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 12px 0 4px; }
+
+/* ---- hook designer, logo removal, clipping by hand ---------------------------------------- */
+.hd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.hd-tile { display: flex; flex-direction: column; gap: 4px; padding: 5px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: inherit; cursor: pointer; }
+.hd-tile.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+/* a mid-toned backdrop, so light and dark styles both show */
+.hd-stage { display: flex; align-items: center; justify-content: center; min-height: 54px; border-radius: 6px; overflow: hidden; background: linear-gradient(135deg, #3d5a73, #7d6a5a); }
+.hd-stage img { width: 100%; display: block; }
+.hd-plain { color: #fff; font-weight: 700; }
+.hd-live { max-width: 420px; padding: 8px 0; }
+.hd-colour { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.hd-colour input { width: 34px; height: 28px; padding: 0; border: 1px solid var(--border-strong); border-radius: 6px; background: none; }
+.hand-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+@media (max-width: 1050px) { .hand-grid { grid-template-columns: minmax(0, 1fr); } }
+.hand-video { position: relative; width: 100%; margin: 0 auto; background: #000; border-radius: 8px; overflow: hidden; }
+.hand-video video { width: 100%; height: 100%; display: block; }
+.hand-preview { max-width: 320px; width: 100%; border-radius: 10px; align-self: center; }
+.erase-canvas { position: absolute; inset: 0; pointer-events: none; user-select: none; touch-action: none; }
+.erase-canvas.drawing { pointer-events: auto; cursor: crosshair; }
+.erase-box { position: absolute; outline: 2px solid #ff3d71; background: rgba(255, 61, 113, 0.16); }
+.erase-box.blur { backdrop-filter: blur(6px); }
+.erase-box span { position: absolute; left: 0; top: -18px; font-size: 11px; font-weight: 700; padding: 0 5px; background: #ff3d71; color: #fff; border-radius: 4px 4px 0 0; }
+.erase-row { gap: 8px; align-items: center; }
+.erase-frame { position: relative; border-radius: 8px; overflow: hidden; background: #000; }
+.erase-frame img { width: 100%; display: block; }

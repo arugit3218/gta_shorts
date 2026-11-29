@@ -14,10 +14,15 @@ from ..context import AppContext
 from ..db import new_id
 from ..errors import NotFound
 from ..media import ffmpeg as ff
+from ..media.hooks import HookDesign, block_height, plain
 from .compliance import ClipFacts, check_clip, summarise
 from .models import Brief
 from .post import build_post
 from .safezones import GRID_H, GRID_W
+
+
+# editing effects that stay off for clips chosen by hand
+HAND_POLISH = {"jumpcut": "off", "zoom": "off", "progress": "off", "cold_open": False, "emoji": False}
 
 
 def load_campaign(ctx: AppContext, campaign_id: str | None) -> dict | None:
@@ -61,6 +66,9 @@ def features(ctx: AppContext, project: dict, clip: dict, brief: Brief | None) ->
         camp_text = camp_text.replace("{title}", clip.get("title") or "").strip()
     hook_text = hook_cfg.get("text") or camp_text or clip.get("title") or clip.get("hook") or ""
     hook_dur = brief.hook_overlay.duration if brief else 3.5
+    design = hook_cfg.get("design") or (brief.hook_overlay.design.model_dump() if brief and brief.hook_overlay.design else None)
+    if design and design.get("preset") == "classic":  # the older title styles
+        design = None
     out = {
         "music": music,
         "music_volume": float(e.get("music_volume", 0.25)),
@@ -68,7 +76,7 @@ def features(ctx: AppContext, project: dict, clip: dict, brief: Brief | None) ->
         "sfx_cues": e.get("sfx_cues") or [],
         "blur_burned": pick("blur_burned", s.blur_burned_default),
         "voice_enhance": s.voice_enhance,
-        "hook_overlay": {"enabled": bool(hook_on), "text": hook_text, "duration": float(hook_cfg.get("duration", hook_dur))},
+        "hook_overlay": {"enabled": bool(hook_on), "text": hook_text if design else plain(hook_text), "duration": float(hook_cfg.get("duration", hook_dur)), "design": design},
         "captions": bool(e.get("captions", True)) and (brief is None or brief.captions),
         "logo": False,
         "disclosure": False,
@@ -81,6 +89,13 @@ def features(ctx: AppContext, project: dict, clip: dict, brief: Brief | None) ->
     }
     if hook_cfg.get("style"):
         out["polish"]["hook_style"] = hook_cfg["style"]
+    if brief and brief.by_hand():
+        # clips chosen by hand get captions, the hook and the logo; nothing re-cuts or decorates them unless
+        # the clip itself was given it in the editor
+        own = {k: v for k, v in (e.get("polish") or {}).items() if v is not None}
+        out["polish"] |= {k: v for k, v in HAND_POLISH.items() if k not in own}
+        out["music"] = e.get("music") or ("upload" if e.get("music_path") else "none")
+        out["sfx"] = e.get("sfx") or "off"
     if brief:
         if brief.logo.mode != "none" and brief.logo.file:
             out["logo"] = bool(e.get("logo", True))
@@ -144,7 +159,10 @@ def text_layout(ctx: AppContext, clip: dict, brief: Brief | None, feat: dict) ->
     hook = feat["hook_overlay"]["text"] if feat["hook_overlay"]["enabled"] else None
     end = feat["end_text"]["text"] if feat["end_text"]["enabled"] else None
     try:
-        out = layout(logo=logo, caption_style=style, caption_set_by_clip=by_clip, captions_on=feat["captions"], hook_text=hook, end_text=end)
+        design = feat["hook_overlay"].get("design")
+        design = HookDesign.model_validate(design) if design else None
+        out = layout(logo=logo, caption_style=style, caption_set_by_clip=by_clip, captions_on=feat["captions"], hook_text=hook, end_text=end,
+                     hook_height=block_height(hook, design) if design and hook else None, hook_y=design.y if design else None)
     except Exception:  # never block a render or the clip list on this
         out = {"caption_position": style.position, "caption_moved": False, "hook_y": 0.2, "hook_moved": False, "end_y": 0.45, "end_moved": False, "logo_band": None, "caption_logo_overlap": 0.0}
     out["caption_source"] = "clip" if by_clip else ("campaign" if brief and brief.caption_position is not None else "look")
@@ -223,7 +241,7 @@ def compliance(ctx: AppContext, project: dict, clip: dict) -> dict:
         height=h,
         has_audio=has_audio,
         caption_text=" ".join(x.w for x in words) if feat["captions"] else "",
-        hook_text=feat["hook_overlay"]["text"] if feat["hook_overlay"]["enabled"] else "",
+        hook_text=plain(feat["hook_overlay"]["text"]) if feat["hook_overlay"]["enabled"] else "",
         end_text=feat["end_text"]["text"] if feat["end_text"]["enabled"] else "",
         end_required=feat["end_text"]["required"],
         caption_logo_overlap=float(feat["text_layout"].get("caption_logo_overlap") or 0.0),

@@ -96,7 +96,7 @@ const ROWS: { key: keyof Polish; label: string; hint: string; opts: Opt<string>[
   },
 ];
 
-export function PolishControls({ value, onChange, compact }: { value: Polish; onChange: (patch: Partial<Polish>) => void; compact?: boolean }) {
+export function PolishControls({ value, onChange, compact, designedHook }: { value: Polish; onChange: (patch: Partial<Polish>) => void; compact?: boolean; designedHook?: boolean }) {
   return (
     <div className="stack">
       <div className={compact ? "stack" : "grid cols-2"}>
@@ -113,10 +113,12 @@ export function PolishControls({ value, onChange, compact }: { value: Polish; on
             <span className="hint">{r.hint}</span>
           </div>
         ))}
-        <div className="field">
-          <label>Hook title style</label>
-          <HookStylePicker value={value.hook_style} onChange={(v) => onChange({ hook_style: v })} />
-        </div>
+        {!designedHook && (
+          <div className="field">
+            <label>Hook title style</label>
+            <HookStylePicker value={value.hook_style} onChange={(v) => onChange({ hook_style: v })} />
+          </div>
+        )}
       </div>
       <div className={compact ? "stack sm" : "grid cols-2"}>
         <label className="check">

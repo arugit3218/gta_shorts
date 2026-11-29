@@ -2,6 +2,7 @@ import type {
   Brief,
   BriefSummary,
   CampaignType,
+  LogoTemplate,
   Platform,
   PostedMap,
   Campaign,
@@ -28,11 +29,25 @@ import type {
   SystemStatus,
   UrlInfo,
   Word,
+  EraseBox,
+  HookDesign,
+  HookStyles,
   PickInfo,
   SkippedCandidate,
   ConnectorStatus,
   DirectorUsage,
 } from "./types";
+
+export interface NewClip {
+  start: number;
+  end: number;
+  title?: string;
+  render?: boolean;
+  snap?: boolean;
+  hook?: string;
+  hook_design?: HookDesign | null;
+  erase?: EraseBox[];
+}
 
 export class ApiError extends Error {
   status: number;
@@ -105,7 +120,10 @@ export const api = {
   detectFacecam: (id: string) => req<{ cam: [number, number, number, number] | null; samples: number; found: boolean }>("POST", `/projects/${id}/detect-facecam`),
   bulkClips: (id: string, body: { layout?: Layout; aspect_ratio?: string; output_height?: 720 | 1080; scope?: "all" | "approved" | "unrejected"; ids?: string[]; render?: boolean; recipe_id?: string; caption_position?: number; caption_position_auto?: boolean; captions?: boolean }) =>
     req<{ updated: number; rendering: number }>("POST", `/projects/${id}/clips/bulk`, body),
-  addClip: (id: string, body: { start: number; end: number; title?: string; render?: boolean }) => req<Clip>("POST", `/projects/${id}/clips`, body),
+  addClip: (id: string, body: NewClip) => req<Clip>("POST", `/projects/${id}/clips`, body),
+  /** A finished frame (at time t) of a clip that isn't made yet. */
+  previewNewClip: (id: string, body: NewClip & { t: number }) => req<Blob>("POST", `/projects/${id}/preview-clip`, body),
+  hookStyles: () => req<HookStyles>("GET", "/hook-styles"),
   aiPrompt: (id: string) => req<{ prompt: string; chars: number; sentences: number }>("GET", `/projects/${id}/ai-prompt`),
   aiPicks: (id: string, text: string, replace: boolean) => req<{ created: number; clips: Clip[]; problems: string[] }>("POST", `/projects/${id}/ai-picks`, { text, replace, render: true }),
   estimate: (id: string) => req<{ estimate: { total_mb: number; output_mb: number; temp_mb: number }; free_mb: number; ok: boolean; min_free_mb: number }>("GET", `/projects/${id}/estimate`),
@@ -146,7 +164,10 @@ export const api = {
   safeZones: () => req<SafeZones>("GET", "/safe-zones"),
   campaigns: (include_archived = false) => req<Campaign[]>("GET", `/campaigns?include_archived=${include_archived}`),
   campaign: (id: string) => req<Campaign>("GET", `/campaigns/${id}`),
-  createCampaign: (body: { type?: CampaignType; preset?: string; name?: string; text?: string; brief?: Partial<Brief> }) => req<Campaign>("POST", "/campaigns", body),
+  createCampaign: (body: { type?: CampaignType; preset?: string; name?: string; text?: string; brief?: Partial<Brief>; template?: string }) => req<Campaign>("POST", "/campaigns", body),
+  logoTemplates: () => req<LogoTemplate[]>("GET", "/logo-templates"),
+  saveLogoTemplate: (campaignId: string, name: string) => req<LogoTemplate>("POST", `/campaigns/${campaignId}/save-template`, { name }),
+  deleteLogoTemplate: (id: string) => req<{ deleted: boolean }>("DELETE", `/logo-templates/${id}`),
   rerenderOutdated: (id: string) => req<{ rendering: number }>("POST", `/campaigns/${id}/rerender-outdated`),
   previewCampaign: (type: CampaignType, text: string) => req<{ brief: Brief; summary: BriefSummary; found: string[] }>("POST", "/campaigns/preview", { type, text }),
   captionPreview: (brief: Partial<Brief>, platform: Platform) => req<{ caption: string; title: string; hashtags: string[]; warnings: string[] }>("POST", "/campaigns/caption-preview", { brief, platform }),
@@ -215,6 +236,8 @@ export const media = {
   frame: (projectId: string, t?: number, v?: number) => `/api/projects/${projectId}/frame?${t != null ? `t=${t}&` : ""}v=${v ?? 0}`,
   exportZip: (clipId: string) => `/api/clips/${clipId}/export.zip`,
   logo: (campaignId: string, v?: number, full?: boolean) => `/api/campaigns/${campaignId}/logo?v=${v ?? 0}${full ? "&full=true" : ""}`,
+  hookPreview: (text: string, design: HookDesign) => `/api/hook-preview?text=${encodeURIComponent(text)}&design=${encodeURIComponent(JSON.stringify(design))}`,
+  logoTemplate: (id: string, v?: number) => `/api/logo-templates/${id}/preview?v=${v ?? 0}`,
   sound: (campaignId: string, sid: string) => `/api/campaigns/${campaignId}/sounds/${sid}/audio`,
   music: (mood: string, name: string) => `/api/library/music/${mood}/${encodeURIComponent(name)}`,
   sfx: (kind: string) => `/api/sfx/${kind}`,

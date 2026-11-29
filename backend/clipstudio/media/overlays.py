@@ -29,6 +29,8 @@ class HookText:
     duration: float = 3.5
     y: float = 0.2  # vertical centre, fraction of height
     style: str = "box"
+    design: object | None = None  # a HookDesign (media/hooks.py): drawn as a picture instead of ``style``
+    animate: bool = True  # False for still previews: no fade / slide at the start
 
 
 @dataclass

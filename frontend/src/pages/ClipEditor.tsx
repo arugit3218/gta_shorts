@@ -9,9 +9,11 @@ import { ShortcutHelp } from "../components/shortcuts";
 import { fmtTime } from "../format";
 import { clipOrder, useHotkeys, usePoll } from "../hooks";
 import { CheckList, CopyButton, PLATFORM_LABEL, SafeZoneOverlay, Verdict, ZoneLegend, useSafeZones } from "../components/campaign";
-import type { AspectRatio, Campaign, CaptionStyle, Clip, ClipWords, Compliance, EndTextSpec, Layout, Platform, Polish, PostedMap, TextLayout, SfxCue, SfxType, Word } from "../types";
+import type { AspectRatio, Campaign, CaptionStyle, Clip, ClipWords, Compliance, EndTextSpec, Layout, Platform, Polish, PostedMap, TextLayout, SfxCue, SfxType, Word, EraseBox, HookDesign } from "../types";
 import { ScoreBreakdown } from "./ProjectView";
 import { ClipPickPanel } from "../components/picking";
+import { HookDesigner, isClassic } from "../components/hookDesigner";
+import { BoxCanvas, BoxList } from "../components/logoRemover";
 
 /** R3: 5 tabs instead of 9; each groups the old panels as sections. */
 type Tab = "trim" | "text" | "look" | "sound" | "post" | "montage";
@@ -35,7 +37,8 @@ interface Draft {
   sfx: "auto" | "off" | "custom";
   sfx_cues: SfxCue[];
   blur_burned: "auto" | "off";
-  hook_overlay: { enabled: boolean; text: string; duration: number };
+  hook_overlay: { enabled: boolean; text: string; duration: number; design: HookDesign | null };
+  erase: EraseBox[];
   end_text: EndTextSpec;
   logo: boolean;
   disclosure: boolean;
@@ -66,7 +69,8 @@ function draftFrom(c: Clip): Draft {
     // only custom cues belong to the draft; automatic ones change with every render (and would look like an edit)
     sfx_cues: c.features?.sfx === "custom" ? c.features.sfx_cues : [],
     blur_burned: c.features?.blur_burned ?? "auto",
-    hook_overlay: { enabled: c.features?.hook_overlay.enabled ?? false, text: c.features?.hook_overlay.text ?? c.title ?? "", duration: c.features?.hook_overlay.duration ?? 3.5 },
+    hook_overlay: { enabled: c.features?.hook_overlay.enabled ?? false, text: c.features?.hook_overlay.text ?? c.title ?? "", duration: c.features?.hook_overlay.duration ?? 3.5, design: c.features?.hook_overlay.design ?? null },
+    erase: c.edit.erase ?? [],
     end_text: {
       enabled: c.features?.end_text.enabled ?? false,
       text: c.features?.end_text.text ?? "",
@@ -94,7 +98,9 @@ function campaignEdit(d: Draft, base: Draft, hasCampaign: boolean) {
   if (d.sfx === "custom" && (diff("sfx_cues") || diff("sfx"))) out.sfx_cues = d.sfx_cues;
   const hook: Record<string, unknown> = {};
   for (const k of ["enabled", "text", "duration"] as const) if (d.hook_overlay[k] !== base.hook_overlay[k]) hook[k] = d.hook_overlay[k];
+  if (JSON.stringify(d.hook_overlay.design) !== JSON.stringify(base.hook_overlay.design)) hook.design = d.hook_overlay.design;
   if (Object.keys(hook).length) out.hook_overlay = hook;
+  if (diff("erase")) out.erase = d.erase;
   const end: Record<string, unknown> = {};
   for (const k of ["enabled", "text", "duration", "style", "look"] as const) if (d.end_text[k] !== base.end_text[k]) end[k] = d.end_text[k];
   if (Object.keys(end).length) out.end_text = end;
@@ -1132,7 +1138,7 @@ function PolishPanel({ clip, draft, set, dirty, onClip }: { clip: Clip; draft: D
         <span className="hint">A recipe sets caption style, framing, finishing and everything below in one go. To use one on every clip, use “Apply recipe” on the project page.</span>
       </div>
       <div className="divider" />
-      <PolishControls value={draft.polish} onChange={(p) => set("polish", { ...draft.polish, ...p })} compact />
+      <PolishControls value={draft.polish} onChange={(p) => set("polish", { ...draft.polish, ...p })} compact designedHook={!isClassic(draft.hook_overlay.design)} />
       {used && (
         <p className="tiny muted">
           Last render: {used.cuts} jump cut(s), {used.removed}s removed · {used.zooms} zoom(s) · {used.emphasis} emphasised word(s) · {used.emoji} emoji
@@ -1204,6 +1210,32 @@ function EndTextControls({ clip, draft, set }: { clip: Clip; draft: Draft; set: 
   );
 }
 
+/** Take a logo that is already in the footage out of this clip: mark it on a frame from the clip. */
+function EraseControls({ clip, draft, set }: { clip: Clip; draft: Draft; set: SetDraft }) {
+  const [at, setAt] = useState((draft.start + draft.end) / 2);
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="stack sm">
+      <strong>Logo already in the video</strong>
+      <span className="small muted">Erase or blur someone else's logo or watermark before your campaign logo goes on.</span>
+      <button type="button" className={`btn sm ${open ? "on" : ""}`} style={{ alignSelf: "flex-start" }} onClick={() => setOpen((o) => !o)}>
+        <Icon name="crop" /> {open ? "Done marking" : draft.erase.length ? `Remove existing logo (${draft.erase.length} marked)` : "Remove existing logo"}
+      </button>
+      {open && (
+        <>
+          <div className="erase-frame">
+            <img src={media.frame(clip.project_id, Math.round(at * 10) / 10)} alt="A frame of this clip" draggable={false} />
+            <BoxCanvas boxes={draft.erase} onChange={(b) => set("erase", b)} drawing />
+          </div>
+          <input type="range" min={draft.start} max={draft.end} step={0.1} value={at} aria-label="Frame to mark the logo on" onChange={(e) => setAt(+e.target.value)} />
+          <span className="small muted">Drag a box tightly around the logo. Use the slider to find a frame where it shows.</span>
+        </>
+      )}
+      <BoxList boxes={draft.erase} onChange={(b) => set("erase", b)} now={open ? () => at : undefined} />
+    </div>
+  );
+}
+
 function OverlaysPanel({ clip, draft, set, campaign }: { clip: Clip; draft: Draft; set: SetDraft; campaign: Campaign | null }) {
   const b = campaign?.brief;
   return (
@@ -1237,7 +1269,8 @@ function OverlaysPanel({ clip, draft, set, campaign }: { clip: Clip; draft: Draf
             </select>
             <div className="field">
               <label>Style</label>
-              <HookStylePicker value={draft.polish.hook_style} onChange={(v) => set("polish", { ...draft.polish, hook_style: v })} />
+              <HookDesigner value={draft.hook_overlay.design} onChange={(design) => set("hook_overlay", { ...draft.hook_overlay, design })} sample={draft.hook_overlay.text} allowClassic />
+              {isClassic(draft.hook_overlay.design) && <HookStylePicker value={draft.polish.hook_style} onChange={(v) => set("polish", { ...draft.polish, hook_style: v })} />}
             </div>
             <div className="row wrap" style={{ gap: 6 }}>
               {[clip.title, ...clip.hooks].filter((h, i, a) => h && a.indexOf(h) === i).slice(0, 4).map((h) => (
@@ -1246,16 +1279,19 @@ function OverlaysPanel({ clip, draft, set, campaign }: { clip: Clip; draft: Draf
                 </button>
               ))}
             </div>
-            <div className="field">
-              <label>Show for {draft.hook_overlay.duration}s</label>
-              <input type="range" min={1.5} max={8} step={0.5} value={draft.hook_overlay.duration} onChange={(e) => set("hook_overlay", { ...draft.hook_overlay, duration: +e.target.value })} />
-            </div>
-            {draft.hook_overlay.text.split(/\s+/).filter(Boolean).length > 10 && <span className="small" style={{ color: "var(--warn)" }}>Long hooks are cut to 10 words. Shorter reads better.</span>}
+            {(isClassic(draft.hook_overlay.design) || !draft.hook_overlay.design?.whole_clip) && (
+              <div className="field">
+                <label>Show for {draft.hook_overlay.duration}s</label>
+                <input type="range" min={1.5} max={8} step={0.5} value={draft.hook_overlay.duration} onChange={(e) => set("hook_overlay", { ...draft.hook_overlay, duration: +e.target.value })} />
+              </div>
+            )}
+            {isClassic(draft.hook_overlay.design) && draft.hook_overlay.text.split(/\s+/).filter(Boolean).length > 10 && <span className="small" style={{ color: "var(--warn)" }}>Long hooks are cut to 10 words. Shorter reads better.</span>}
           </>
         )}
       </div>
       )}
       {!(clip.features?.locked ?? []).includes("end") && <EndTextControls clip={clip} draft={draft} set={set} />}
+      {clip.analysis.mode !== "montage" && <EraseControls clip={clip} draft={draft} set={set} />}
       <div className="divider" />
       {clip.analysis.mode !== "montage" && (
       <label className="check">

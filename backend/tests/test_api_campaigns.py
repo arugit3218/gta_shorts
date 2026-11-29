@@ -30,7 +30,7 @@ def test_campaign_lifecycle(client, app_ctx, sample_video, tmp_path):  # noqa: F
     parsed = client.post("/api/campaigns/parse", json={"text": "Logo campaign. Logo in the top half. Minimum 10 seconds. #brand @brandhq"}).json()
     assert parsed["patch"]["logo"]["zone"] == "top_half"
 
-    r = client.post("/api/campaigns", json={"preset": "generic_logo", "text": "Brand X logo campaign\nLogo in the top half. Minimum 10 seconds.\n#brandx @brandx\nDo not post NSFW", "brief": {"disclosure": {"text": "#ad", "on_screen": True}}})
+    r = client.post("/api/campaigns", json={"preset": "generic_logo", "text": "Brand X logo campaign\nLogo in the top half. Minimum 10 seconds.\n#brandx @brandx\nDo not post NSFW", "brief": {"disclosure": {"text": "#ad", "on_screen": True}, "clip_choice": "auto"}})
     assert r.status_code == 200, r.text
     camp = r.json()
     cid = camp["id"]

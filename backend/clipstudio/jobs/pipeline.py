@@ -35,6 +35,7 @@ from ..errors import Cancelled, ClipStudioError, MediaError
 from ..llm import ollama
 from ..media import download as dl
 from ..media import ffmpeg as ff
+from ..media.hooks import HookDesign
 from ..media.align import find_offset
 from ..media.burned_text import TextBand
 from ..media.captions import CapWord
@@ -176,7 +177,7 @@ def create_clips(ctx: AppContext, project: dict, ranges: list[dict], *, origin: 
     if t is None:
         raise InvalidInput("Process the video first (the transcript is needed for captions).")
     settings = ctx.settings.get()
-    opts = project_options(settings, project["options"])
+    opts = project_options(settings, with_campaign(ctx, project))
     weights = settings.weights.normalised()
     audio = load_audio_profile(ctx, project)
     dur = project["duration"] or t.duration
@@ -380,6 +381,8 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
     prog = Progress(db, job["id"], PROCESS_STAGES)
     db.update("projects", project["id"], {"status": "processing", "error": None})
     quick = bool(opts.get("quick"))
+    _, camp_brief = campaign_brief(ctx, project)
+    hand = camp_brief is not None and camp_brief.by_hand() and not quick  # you choose the clips: no picking at all
 
     try:
         # 1. Source --------------------------------------------------------------------
@@ -387,13 +390,13 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
         audio_src = Path(project["audio_path"]) if project.get("audio_path") else None
         extra = dict(project.get("extra") or {})
         is_url = project["source_type"] == "url"
-        if is_url and (src is None or not src.exists()) and (audio_src is None or not audio_src.exists()):
+        if is_url and (src is None or not src.exists()) and (hand or audio_src is None or not audio_src.exists()):
             prog.start("download", "Contacting source…")
             info = dl.inspect(project["source_url"], settings.max_download_height)
             extra |= {"heatmap": info.get("heatmap") or [], "chapters": info.get("chapters") or [], "creator_subtitles": info.get("creator_subtitles") or [], "title": info["title"], "uploader": info.get("uploader")}
             name = project["name"] if project["name"] != project["source_url"] else info["title"]
             db.update("projects", project["id"], {"extra": extra, "name": name, "duration": info["duration"] or None, "width": info.get("width"), "height": info.get("height"), "fps": info.get("fps")})
-            smart = settings.download_strategy == "smart" and not quick
+            smart = settings.download_strategy == "smart" and not quick and not hand  # choosing by hand needs the picture
             if smart:
                 try:
                     ensure_space(ctx.paths.downloads, int((info["duration"] or 600) * 0.03 * MB) + 20 * MB, min_free, "the audio download")
@@ -425,7 +428,7 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
             duration, has_audio = (project.get("duration") or audio_duration(media)), True
             if not project.get("duration"):
                 db.update("projects", project["id"], {"duration": duration})
-        if not has_audio and not quick:
+        if not has_audio and not quick and not hand:
             raise MediaError("This video has no audio track, so there's nothing to transcribe. Use Quick clip mode for silent clips.")
         fp = project["fingerprint"] or fingerprint(media)
         from ..picking.learn import channel_for
@@ -488,6 +491,8 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
             transcript = Transcript(model="none", language="en", duration=duration)
             (pdir / "transcript.json").write_text(json.dumps(transcript.to_dict()))
         cancel.check()
+        if hand:
+            return _ready_for_hand(ctx, db, project, prog)
 
         # 4. Analyse: what kind of video is this? -------------------------------------------
         prog.start("analyse")
@@ -534,7 +539,8 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
         heat_all = extra.get("heatmap") if settings.use_heatmap else None
 
         # 5b. Index: lanes on one 0.5 s grid for the picking funnel (decodes nothing new) ----------
-        picker = "rules" if quick else settings.picker
+        # logo campaigns never go to Claude, even when they pick automatically
+        picker = "rules" if quick or (camp_brief is not None and camp_brief.type == "logo") else settings.picker
         if quick or (picker == "rules" and not settings.shadow_candidates):
             prog.skip("index", "Quick clip" if quick else "Not needed (rules picker, candidate logging off)")
         else:
@@ -730,6 +736,17 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _ready_for_hand(ctx: AppContext, db, project: dict, prog: Progress) -> None:
+    """A video of a campaign clipped by hand: the transcript is ready for captions, so stop here. Existing clips
+    are never touched, and anything waiting for Claude is withdrawn."""
+    for key in ("analyse", "action", "index", "highlights", "score", "metadata", "captions", "sections", "render"):
+        prog.skip(key, "Choose your clips on the video page")
+    upd = {"status": "ready", "error": None}
+    if (project.get("pick_state") or "none") != "none":
+        upd |= {"pick_state": "none", "lease_session": None, "lease_until": None}
+    db.update("projects", project["id"], upd)
+
+
 def _preview_for_claude(ctx: AppContext, project: dict, prog: Progress, settings: UserSettings, cancel: CancelToken) -> None:
     """Link videos often have only their audio on disk. Fetch the small preview (the one motion analysis
     uses) so Claude can look at frames. Best effort: picking works from the transcript without it."""
@@ -859,7 +876,8 @@ def render_spec(ctx: AppContext, project: dict, clip: dict, *, cancel: CancelTok
     # Campaign overlays / sound
     pol = feat["polish"]
     tl = feat["text_layout"]  # positions that keep text clear of the logo
-    hook = HookText(feat["hook_overlay"]["text"], feat["hook_overlay"]["duration"], y=tl["hook_y"], style=pol.get("hook_style", "box")) if feat["hook_overlay"]["enabled"] and feat["hook_overlay"]["text"] else None
+    design = feat["hook_overlay"].get("design")
+    hook = HookText(feat["hook_overlay"]["text"], feat["hook_overlay"]["duration"], y=tl["hook_y"], style=pol.get("hook_style", "box"), design=HookDesign.model_validate(design) if design else None) if feat["hook_overlay"]["enabled"] and feat["hook_overlay"]["text"] else None
     et = feat["end_text"]
     end_text = EndText(et["text"], et["duration"], y=tl.get("end_y", 0.45), style=et["style"], look=et["look"]) if et["enabled"] and et["text"] else None
     disclosure = DisclosureText(brief.disclosure.text, brief.disclosure.corner) if brief and feat["disclosure"] else None
@@ -914,6 +932,8 @@ def render_spec(ctx: AppContext, project: dict, clip: dict, *, cancel: CancelTok
         end_text=end_text,
         disclosure=disclosure,
         logo=logo,
+        # the boxes are saved in the video's own time; the file may start later (a downloaded section)
+        erase=[b | {k: (b[k] - offset if b.get(k) is not None else None) for k in ("t0", "t1")} for b in edit.get("erase") or []],
         blur_burned=feat["blur_burned"],
         burned_band=band,
         jumpcut=pol.get("jumpcut", "off"),
@@ -1038,7 +1058,8 @@ def render_cold_open(spec: RenderSpec, out: Path, clip: dict, *, on_progress=Non
         segments=tl.segments if tl.cut else None,
         progress_span=(split, 1.0),
         flash_in=True,
-        hook=None,
+        # a hook that stays for the whole clip carries on over the main part
+        hook=replace(spec.hook, animate=False) if spec.hook and spec.hook.design is not None and spec.hook.design.whole_clip else None,
         music_fade_in=False,
         music_offset=spec.music_offset + (b - a),
         sfx=whoosh + [c for c in spec.sfx if c.t > 0.5],

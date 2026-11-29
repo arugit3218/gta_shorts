@@ -23,7 +23,7 @@ import os
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
@@ -32,7 +32,7 @@ from ..errors import Cancelled, MediaError
 from . import ffmpeg as ff
 from .burned_text import TextBand, TextCollector, blur_filter, detect_burned_text
 from .captions import CapWord, CaptionStyle, build_ass
-from .logo import logo_filter, logo_input_args
+from .logo import is_video, logo_filter, logo_input_args
 from .overlays import DisclosureText, EndText, HookText, ProgressBar, build_overlay_ass, end_start
 from .polish import (
     ZOOM,
@@ -113,6 +113,9 @@ class RenderSpec:
     end_text: EndText | None = None  # text over the last seconds (call to action / end screen)
     disclosure: DisclosureText | None = None
     logo: dict | None = None  # campaign LogoSpec as a dict (with a stored file path)
+    # existing logos / watermarks to take out of the source: {x, y, w, h (fractions of the source),
+    # mode "fill" | "blur", t0, t1 (seconds in ``src``; None = from the start / to the end)}
+    erase: list[dict] = field(default_factory=list)
     blur_burned: str = "off"  # auto | off
     burned_band: TextBand | None = None  # precomputed (preview frames)
     # retention polish (Phase 4A)
@@ -300,6 +303,54 @@ def _link_fonts(workdir: Path) -> None:
             shutil.copytree(FONTS_DIR, workdir / "fonts", dirs_exist_ok=True)
 
 
+def erase_filters(spec: RenderSpec, src_label: str) -> tuple[list[str], str]:
+    """Take existing logos out of the source picture, before it is cropped or resized. ``fill`` rebuilds the
+    box from the pixels around it (FFmpeg delogo); ``blur`` smears it."""
+    chains: list[str] = []
+    cur = src_label
+    for k, box in enumerate(spec.erase):
+        # delogo needs a pixel of picture on every side of the box
+        x = max(1, min(spec.src_w - 6, int(round(box["x"] * spec.src_w))))
+        y = max(1, min(spec.src_h - 6, int(round(box["y"] * spec.src_h))))
+        bw = max(4, min(spec.src_w - 1 - x, int(round(box["w"] * spec.src_w))))
+        bh = max(4, min(spec.src_h - 1 - y, int(round(box["h"] * spec.src_h))))
+        t0, t1 = box.get("t0"), box.get("t1")
+        a = 0.0 if t0 is None else t0 - spec.start
+        b = spec.duration + 1 if t1 is None else t1 - spec.start
+        if b <= 0 or a >= spec.duration:
+            continue  # not on screen during this clip
+        when = "" if t0 is None and t1 is None else f":enable='between(t,{max(0.0, a):.3f},{b:.3f})'"
+        out = f"er{k}"
+        if box.get("mode") == "blur":
+            sigma = max(8, min(bw, bh) // 4)
+            chains.append(f"[{cur}]split=2[{out}a][{out}b];[{out}b]crop={bw}:{bh}:{x}:{y},gblur=sigma={sigma}:steps=3[{out}c];[{out}a][{out}c]overlay={x}:{y}{when}[{out}]")
+        else:
+            chains.append(f"[{cur}]delogo=x={x}:y={y}:w={bw}:h={bh}{when}[{out}]")
+        cur = out
+    return chains, cur
+
+
+def hook_layer(hook: HookText, w: int, h: int, fps: float, duration: float, workdir: Path, src: str, out: str) -> str | None:
+    """Lay a designed hook (a drawn picture) over ``[src]``: it slides up and fades in, then fades out."""
+    from .hooks import render
+
+    image = render(hook.text, hook.design, w, h)
+    whole = hook.design.whole_clip
+    end = duration + 1 if whole else min(duration, hook.duration)
+    if image is None or end <= 0:
+        return None
+    image.save(workdir / "hook.png", compress_level=1)
+    top = max(0, min(h - image.height, round(hook.y * h - image.height / 2)))
+    fade, y = "", str(top)
+    if hook.animate:
+        fade = ",fade=t=in:st=0:d=0.15:alpha=1" + ("" if whole else f",fade=t=out:st={max(0.0, end - 0.2):.3f}:d=0.2:alpha=1")
+        y = f"'{top}+{round(h * 0.012)}*max(0,1-t/0.18)'"
+    return (
+        f"movie=hook.png,format=rgba,loop=loop=-1:size=1:start=0,setpts=N/({fps:g}*TB),trim=duration={end:.3f}{fade}[hkimg];"
+        f"[{src}][hkimg]overlay=x=0:y={y}:eof_action=pass[{out}]"
+    )
+
+
 def build_video_graph(
     spec: RenderSpec,
     layout: str,
@@ -317,9 +368,10 @@ def build_video_graph(
     fps = spec.fps()
     aspect = ASPECTS[spec.aspect]
     chains: list[str] = []
-    base = "0:v"
+    erased, base = erase_filters(spec, "0:v")
+    chains += erased
     if band is not None and band.intervals:
-        chains.append(blur_filter(band, spec.src_w, spec.src_h, "0:v", "src"))
+        chains.append(blur_filter(band, spec.src_w, spec.src_h, base, "src"))
         base = "src"
     if layout in ("track", "center"):
         if layout == "center" and motion is not None:
@@ -412,11 +464,18 @@ def build_video_graph(
     if hook is not None and layout == "stream" and stream:
         # put the hook title on the seam between webcam and gameplay
         seam = float(stream.get("cam_height", 0.38))
-        hook = HookText(hook.text, hook.duration, seam if stream.get("cam_top", True) else 1 - seam, hook.style)
-    overlay = build_overlay_ass(w, h, hook=hook, disclosure=spec.disclosure, clip_duration=post.duration, progress=post.progress, end_text=end)
+        if hook.design is None or hook.design.y is None:
+            hook = replace(hook, y=seam if stream.get("cam_top", True) else 1 - seam)
+    designed = hook if hook is not None and hook.design is not None else None
+    overlay = build_overlay_ass(w, h, hook=None if designed else hook, disclosure=spec.disclosure, clip_duration=post.duration, progress=post.progress, end_text=end)
     if overlay:
         chains.append(ass_layer("overlay", overlay, workdir, cur, "vo", post.duration))
         cur = "vo"
+    if designed and designed.text.strip():
+        layer = hook_layer(designed, w, h, fps, post.duration, workdir, cur, "vh")
+        if layer:
+            chains.append(layer)
+            cur = "vh"
     if logo_idx is not None and spec.logo:
         chains.append(logo_filter(spec.logo, logo_idx, w, h, fps, cur, "vl"))
         cur = "vl"
@@ -720,7 +779,9 @@ def render_preview_frame(spec: RenderSpec, t: float, out_jpg: Path) -> Path:
         sub.words = [CapWord(w.w, w.s - t, w.e - t) for w in spec.words if w.e > t]
         sub.segments = None
         if sub.hook:
-            sub.hook = HookText(sub.hook.text, max(0.0, sub.hook.duration - t), sub.hook.y, sub.hook.style)
+            sub.hook = replace(sub.hook, duration=max(0.0, sub.hook.duration - t), animate=False)
+            if sub.hook.design is not None and not sub.hook.design.whole_clip and sub.hook.duration <= 0:
+                sub.hook = None
         if sub.end_text:  # keep it starting where it would in the full clip
             e = sub.end_text
             sub.end_text = EndText(e.text, e.duration, e.y, e.style, e.look, end_start(e, spec.duration) - t)
@@ -734,7 +795,7 @@ def render_preview_frame(spec: RenderSpec, t: float, out_jpg: Path) -> Path:
         _link_fonts(workdir)
         inputs = Inputs()
         inputs.add(["-ss", f"{spec.start + t:.3f}", "-i", str(spec.src)])
-        logo_idx = inputs.add(logo_input_args(spec.logo, sub.fps())) if spec.logo and spec.logo.get("file") else None
+        logo_idx = inputs.add(_preview_logo_args(spec.logo, sub.fps(), t)) if spec.logo and spec.logo.get("file") else None
         post = plan_post(sub, Timeline.full(sub.duration), layout=layout)
         post.zooms = []
         graph = build_video_graph(sub, layout, None, workdir, band=band, logo_idx=logo_idx, stream=stream, post=post)
@@ -745,6 +806,19 @@ def render_preview_frame(spec: RenderSpec, t: float, out_jpg: Path) -> Path:
         return out_jpg
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _preview_logo_args(logo: dict, fps: float, t: float) -> list[str]:
+    """Logo input for a still frame. A video logo often slides in, so its first frame shows nothing: take it
+    from the moment being previewed, and at least a few seconds in, where it has arrived."""
+    args = logo_input_args(logo, fps)
+    if not is_video(logo["file"]):
+        return args
+    try:
+        length = ff.probe(Path(logo["file"])).duration
+    except Exception:
+        return args
+    return ["-ss", f"{max(t, 3.0) % length if length > 0 else 0:.3f}", *args]
 
 
 def make_thumbnail(video: Path, out_jpg: Path, t: float = 1.0) -> Path:
