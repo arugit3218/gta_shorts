@@ -28,6 +28,10 @@ import type {
   SystemStatus,
   UrlInfo,
   Word,
+  PickInfo,
+  SkippedCandidate,
+  ConnectorStatus,
+  DirectorUsage,
 } from "./types";
 
 export class ApiError extends Error {
@@ -184,6 +188,16 @@ export const api = {
   deleteRecipe: (id: string) => req<{ deleted: boolean }>("DELETE", `/recipes/${id}`),
   applyRecipe: (clipId: string, recipe_id: string, render = false) => req<Clip>("POST", `/clips/${clipId}/apply-recipe`, { recipe_id, render }),
   saveRecipeFromClip: (clipId: string, name: string) => req<Recipe>("POST", `/clips/${clipId}/save-recipe`, { name }),
+  pick: (id: string) => req<PickInfo>("GET", `/projects/${id}/pick`),
+  pickLocal: (id: string) => req<{ created: number; rendering: number; verify: { needs_you: { id: string; reason: string }[] }; pick: PickInfo }>("POST", `/projects/${id}/pick/local`),
+  pickRelease: (id: string) => req<PickInfo>("POST", `/projects/${id}/pick/release`),
+  pickReindex: (id: string) => req<{ job_id: string }>("POST", `/projects/${id}/pick/reindex`),
+  candidates: (id: string) => req<{ candidates: { id: string; t0: number; t1: number; found_by: string[]; start_opts: { id: string; t: number; label: string; cold_open: boolean }[]; end_opts: { id: string; t: number; label: string }[] }[] }>("GET", `/projects/${id}/candidates`),
+  skipped: (id: string) => req<{ skipped: SkippedCandidate[] }>("GET", `/projects/${id}/skipped`),
+  restoreCandidate: (id: string, cid: string) => req<Clip>("POST", `/projects/${id}/candidates/${cid}/restore`),
+  connector: () => req<ConnectorStatus>("GET", "/system/connector"),
+  installConnector: () => req<{ installed: boolean; config_path: string; backup: string | null; next: string }>("POST", "/system/connector/install"),
+  directorUsage: () => req<DirectorUsage>("GET", "/director/usage?limit=5"),
   settings: () => req<Settings>("GET", "/settings"),
   saveSettings: (patch: Partial<Settings>) => req<Settings>("PUT", "/settings", patch),
   models: () => req<ModelsInfo>("GET", "/models"),

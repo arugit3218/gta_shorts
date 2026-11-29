@@ -345,7 +345,7 @@ def _snap(t: float, words, cuts_t: list[float], edge: str) -> tuple[float, bool]
     return t, True
 
 
-def find_action_highlights(
+def action_windows(
     curves: ActionCurves,
     t: Transcript | None,
     *,
@@ -353,15 +353,19 @@ def find_action_highlights(
     min_dur: float,
     max_dur: float,
     max_clips: int,
-    min_score: float,
     weights: ActionWeights | None = None,
     heat: list[dict] | None = None,
-) -> tuple[list[Candidate], dict]:
+) -> list[Candidate]:
+    """One scored window around each excitement peak, best first (before selection)."""
+    return _action_windows(curves, t, duration=duration, min_dur=min_dur, max_dur=max_dur, max_clips=max_clips, weights=weights, heat=heat)[0]
+
+
+def _action_windows(curves, t, *, duration, min_dur, max_dur, max_clips, weights, heat):
     w = (weights or ActionWeights()).normalised()
     ex = excitement(curves, t, w, heat=heat, duration=duration)
     e = ex.total
     if e.size < 4 or float(e.max()) <= 0:
-        return [], {"windows": 0, "reason": "No clear action peaks found."}
+        return None, 0
     floor = max(0.18, float(np.percentile(e, 80)))
     peaks = _peaks(e, radius=int(6 / STEP), floor=floor)
     peaks.sort(key=lambda i: e[i], reverse=True)
@@ -389,6 +393,24 @@ def find_action_highlights(
             continue
         cand.append(_candidate(ex, curves, s1, e1, tp, comp, words, sentences, heat is not None))
     cand.sort(key=lambda c: c.score.total, reverse=True)
+    return cand, len(peaks)
+
+
+def find_action_highlights(
+    curves: ActionCurves,
+    t: Transcript | None,
+    *,
+    duration: float,
+    min_dur: float,
+    max_dur: float,
+    max_clips: int,
+    min_score: float,
+    weights: ActionWeights | None = None,
+    heat: list[dict] | None = None,
+) -> tuple[list[Candidate], dict]:
+    cand, n_peaks = _action_windows(curves, t, duration=duration, min_dur=min_dur, max_dur=max_dur, max_clips=max_clips, weights=weights, heat=heat)
+    if cand is None:
+        return [], {"windows": 0, "reason": "No clear action peaks found."}
     want = target_count(duration, max_clips)
     chosen: list[Candidate] = []
     toks: list[set[str]] = []
@@ -404,7 +426,7 @@ def find_action_highlights(
             continue
         chosen.append(c)
         toks.append(tk)
-    stats = {"windows": len(cand), "peaks": len(peaks), "selected": len(chosen), "target": want}
+    stats = {"windows": len(cand), "peaks": n_peaks, "selected": len(chosen), "target": want}
     if len(chosen) < want:
         from .highlights import few_reason
 

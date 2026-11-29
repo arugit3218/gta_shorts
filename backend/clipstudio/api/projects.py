@@ -18,6 +18,7 @@ from ..jobs.pipeline import project_options
 from ..jobs.worker import Worker
 from ..media import download as dl
 from ..media import ffmpeg as ff
+from ..picking.learn import record_ctx
 from ..storage import GB, MB, dir_size, ensure_space, estimate_processing, free_bytes
 from ..config import DURATION_RANGES
 from .deps import ctx, get_project, worker
@@ -86,6 +87,9 @@ def _public(c: AppContext, p: dict, refs: dict[str, list[dict]] | None = None) -
         "best_score": counts.get("best"),
         "thumb_clip_id": thumb["id"] if thumb else None,
         "job": _job_public(job) if job else None,
+        "pick_state": p.get("pick_state") or "none",
+        "pick_mode": p.get("pick_mode"),
+        "lease_until": p.get("lease_until") if (p.get("lease_until") or 0) > time.time() else None,
     }
 
 
@@ -401,6 +405,8 @@ def delete_project(project_id: str, delete_exports: bool = False, delete_source:
                 shutil.rmtree(child, ignore_errors=True) if child.is_dir() else child.unlink(missing_ok=True)
     if delete_source and p["source_owned"]:
         freed += _drop_owned_files(c, p)
+    for cl in c.db.query("SELECT id, start, \"end\", status FROM clips WHERE project_id = ?", (project_id,)):
+        record_ctx(c, cl["id"], "deleted", before={"start": cl["start"], "end": cl["end"], "status": cl["status"]})
     c.db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
     kept = None if delete_exports else str(pdir / "clips")
     return {"deleted": True, "freed_mb": round((freed + footage_freed) / MB), "exports_kept_at": kept, "footage_deleted": footage_deleted}
@@ -408,56 +414,15 @@ def delete_project(project_id: str, delete_exports: bool = False, delete_source:
 
 # ---------------------------------------------------------------------------------- A11: quick / manual / AI picks
 def _new_clips(c: AppContext, w: Worker, project: dict, ranges: list[dict], *, origin: str, render: bool, replace: bool = False) -> list[dict]:
-    from ..analysis.highlights import score_range, snap_to_words
-    from ..jobs.pipeline import insert_clip, load_audio_profile, load_transcript, metadata_for, project_options
+    from ..jobs.pipeline import create_clips
     from .clips import public_clip
 
-    t = load_transcript(c, project["id"])
-    if t is None:
-        raise InvalidInput("Process the video first (the transcript is needed for captions).")
-    settings = c.settings.get()
-    opts = project_options(settings, project["options"])
-    weights = settings.weights.normalised()
-    audio = load_audio_profile(c, project)
-    dur = project["duration"] or t.duration
-    if replace:
-        from ..campaigns.posting import posted_ids
-
-        posted = posted_ids(c.db)  # posted clips keep their post history
-        for old in c.db.query("SELECT id, render_path, thumb_path FROM clips WHERE project_id = ?", (project["id"],)):
-            if old["id"] in posted:
-                continue
-            for pth in (old["render_path"], old["thumb_path"]):
-                if pth:
-                    Path(pth).unlink(missing_ok=True)
-            c.db.execute("DELETE FROM clips WHERE id = ?", (old["id"],))
-    rank0 = (c.db.one("SELECT MAX(rank) AS r FROM clips WHERE project_id = ?", (project["id"],)) or {}).get("r") or 0
+    ids = create_clips(c, project, ranges, origin=origin, replace=replace)
     out = []
-    for k, r in enumerate(ranges, 1):
-        s, e = r["start"], r["end"]
-        if r.get("snap", True):
-            s, e = snap_to_words(t.words, s, e, dur)
-        cand = score_range(t, audio, s, e, source_height=project.get("height") or 1080, weights=weights)
-        m = metadata_for(c, project, t, cand) if cand.i1 > cand.i0 else {"title": "", "hooks": [], "description": "", "hashtags": []}
-        if r.get("title"):
-            m["title"] = r["title"]
-        if r.get("hook"):
-            m["hooks"] = [r["hook"], *[h for h in m.get("hooks", []) if h != r["hook"]]][:3]
-        if r.get("hashtags"):
-            m["hashtags"] = r["hashtags"]
-        reasons = list(cand.score.reasons)
-        if r.get("reason"):
-            reasons.insert(0, f"AI pick: {r['reason']}")
-        total = cand.score.total
-        if r.get("score") is not None:
-            # blend: the AI's opinion counts, but our transcript evidence keeps it honest
-            total = round(0.5 * total + 0.5 * max(0.0, min(100.0, r["score"])), 1)
-        cid = insert_clip(c, project, cand, rank0 + k, m, opts, weights, total=total, reasons=reasons, origin=origin)
+    for cid in ids:
         if render:
             w.enqueue(project["id"], "render", {"clip_id": cid})
         out.append(public_clip(c.db.one("SELECT * FROM clips WHERE id = ?", (cid,))))
-    if project["status"] != "ready":
-        c.db.update("projects", project["id"], {"status": "ready", "error": None})
     return out
 
 
@@ -634,6 +599,8 @@ def clip_actions(project_id: str, body: ClipActions, c: AppContext = Depends(ctx
     for r in rows:
         if status:
             c.db.update("clips", r["id"], {"status": status})
+            if status != r["status"] and status in ("approved", "rejected"):
+                record_ctx(c, r["id"], status, before={"status": r["status"]}, after={"status": status})
         elif r["render_status"] not in ("queued", "rendering"):
             w.enqueue(project_id, "render", {"clip_id": r["id"]})
             rendering += 1

@@ -101,7 +101,7 @@ def project_options(settings: UserSettings, overrides: dict | None) -> dict:
 
 
 # --------------------------------------------------------------------------- clip records
-def insert_clip(ctx: AppContext, project: dict, c: Candidate, rank: int, m: dict, opts: dict, weights: dict, *, total: float | None = None, reasons: list[str] | None = None, origin: str = "auto", llm: bool = False, category: str | None = None) -> str:
+def insert_clip(ctx: AppContext, project: dict, c: Candidate, rank: int, m: dict, opts: dict, weights: dict, *, total: float | None = None, reasons: list[str] | None = None, origin: str = "auto", llm: bool = False, category: str | None = None, candidate_id: str | None = None, pick_id: str | None = None, analysis_extra: dict | None = None) -> str:
     settings = ctx.settings.get()
     th = settings.thresholds
     total = c.score.total if total is None else total
@@ -134,6 +134,7 @@ def insert_clip(ctx: AppContext, project: dict, c: Candidate, rank: int, m: dict
                 "sentences": c.extras.get("sentences", []),
                 "llm": llm,
                 "origin": origin,
+                **(analysis_extra or {}),
             },
             "title": m.get("title", ""),
             "hook": (m.get("hooks") or [""])[0],
@@ -150,11 +151,73 @@ def insert_clip(ctx: AppContext, project: dict, c: Candidate, rank: int, m: dict
             },
             "status": "candidate",
             "render_status": "pending",
+            **({"candidate_id": candidate_id} if candidate_id else {}),
+            **({"pick_id": pick_id} if pick_id else {}),
             "created_at": now,
             "updated_at": now,
         },
     )
+    from ..picking.learn import record_ctx
+
+    actor = {"claude": "claude", "manual": "user", "ai": "user", "rescued": "user"}.get(origin, "system")
+    record_ctx(ctx, cid, "created", after={"start": c.start, "end": c.end, "origin": origin, "picker": (analysis_extra or {}).get("picker", origin), "score": total}, actor=actor, project_id=project["id"], candidate_id=candidate_id)
     return cid
+
+
+def create_clips(ctx: AppContext, project: dict, ranges: list[dict], *, origin: str, replace: bool = False, transcript: Transcript | None = None) -> list[str]:
+    """Turn ranges into clips: snap to words, score, write metadata, insert. Shared by manual clips, pasted
+    AI picks and the picking funnel. Each range: ``start``, ``end`` and optionally ``snap`` (default on),
+    ``title``, ``hook``, ``hashtags``, ``reason``, ``score``, ``candidate_id``, ``pick_id``, ``analysis``
+    (extra fields for ``clips.analysis``) and ``rank``. Returns the new clip ids (renders are not queued)."""
+    from ..analysis.highlights import score_range, snap_to_words
+    from ..errors import InvalidInput
+
+    t = transcript or load_transcript(ctx, project["id"])
+    if t is None:
+        raise InvalidInput("Process the video first (the transcript is needed for captions).")
+    settings = ctx.settings.get()
+    opts = project_options(settings, project["options"])
+    weights = settings.weights.normalised()
+    audio = load_audio_profile(ctx, project)
+    dur = project["duration"] or t.duration
+    if replace:
+        posted = posted_ids(ctx.db)  # posted clips keep their post history
+        for old in ctx.db.query("SELECT id, render_path, thumb_path FROM clips WHERE project_id = ?", (project["id"],)):
+            if old["id"] in posted:
+                continue
+            for pth in (old["render_path"], old["thumb_path"]):
+                if pth:
+                    Path(pth).unlink(missing_ok=True)
+            from ..picking.learn import record_ctx
+
+            record_ctx(ctx, old["id"], "deleted", actor="user")
+            ctx.db.execute("DELETE FROM clips WHERE id = ?", (old["id"],))
+    rank0 = (ctx.db.one("SELECT MAX(rank) AS r FROM clips WHERE project_id = ?", (project["id"],)) or {}).get("r") or 0
+    out = []
+    for k, r in enumerate(ranges, 1):
+        s, e = r["start"], r["end"]
+        if r.get("snap", True):
+            s, e = snap_to_words(t.words, s, e, dur)
+        cand = score_range(t, audio, s, e, source_height=project.get("height") or 1080, weights=weights)
+        m = metadata_for(ctx, project, t, cand) if cand.i1 > cand.i0 else {"title": "", "hooks": [], "description": "", "hashtags": []}
+        if r.get("title"):
+            m["title"] = r["title"]
+        if r.get("hook"):
+            m["hooks"] = [r["hook"], *[h for h in m.get("hooks", []) if h != r["hook"]]][:3]
+        if r.get("hashtags"):
+            m["hashtags"] = r["hashtags"]
+        reasons = list(cand.score.reasons)
+        if r.get("reason"):
+            reasons.insert(0, f"AI pick: {r['reason']}")
+        total = cand.score.total
+        if r.get("score") is not None:
+            # blend: the AI's opinion counts, but our transcript evidence keeps it honest
+            total = round(0.5 * total + 0.5 * max(0.0, min(100.0, r["score"])), 1)
+        cid = insert_clip(ctx, project, cand, r.get("rank") or rank0 + k, m, opts, weights, total=total, reasons=reasons, origin=origin, candidate_id=r.get("candidate_id"), pick_id=r.get("pick_id"), analysis_extra=r.get("analysis"))
+        out.append(cid)
+    if project["status"] != "ready":
+        ctx.db.update("projects", project["id"], {"status": "ready", "error": None})
+    return out
 
 
 def load_transcript(ctx: AppContext, project_id: str) -> Transcript | None:
@@ -365,7 +428,9 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
         if not has_audio and not quick:
             raise MediaError("This video has no audio track, so there's nothing to transcribe. Use Quick clip mode for silent clips.")
         fp = project["fingerprint"] or fingerprint(media)
-        db.update("projects", project["id"], {"fingerprint": fp})
+        from ..picking.learn import channel_for
+
+        db.update("projects", project["id"], {"fingerprint": fp, "channel": channel_for(project)})
         project = db.one("SELECT * FROM projects WHERE id = ?", (project["id"],))
         dmin, dmax = DURATION_RANGES[opts["duration_preset"]]
         dmin, dmax = campaign_length(ctx, project, dmin, dmax, opts)
@@ -467,6 +532,27 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
             prog.skip("action", "Talk mode: audio peaks only" if not quick else "Quick clip")
         aw = act.ActionWeights(**settings.action_weights.model_dump()).normalised()
         heat_all = extra.get("heatmap") if settings.use_heatmap else None
+
+        # 5b. Index: lanes on one 0.5 s grid for the picking funnel (decodes nothing new) ----------
+        picker = "rules" if quick else settings.picker
+        if quick or (picker == "rules" and not settings.shadow_candidates):
+            prog.skip("index", "Quick clip" if quick else "Not needed (rules picker, candidate logging off)")
+        else:
+            prog.start("index")
+            try:
+                from ..picking.index import build_index
+                from ..picking.store import SignalStore
+
+                store = SignalStore(ctx.paths.cache, fp)
+                build_index(store, transcript, duration=duration, curves=curves if curves.n() else None, heat=heat_all, weights=aw)
+                prog.done("index", f"{len(store.lanes())} signal lanes")
+            except Exception as e:
+                if picker == "claude":
+                    raise
+                log.warning("Signal index failed (%s); rules picking is unaffected", e)
+                prog.done("index", "Skipped (error); rules picking is unaffected")
+        if picker == "claude":
+            return _wait_for_claude(ctx, db, project, job, transcript, curves, prog, settings)
         excite = act.excitement(curves, transcript, aw, duration=duration) if curves.n() else None
         weights = settings.weights.normalised()
         height = project.get("height") or 1080
@@ -539,6 +625,9 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
             for p in (old["render_path"], old["thumb_path"]):
                 if p:
                     Path(p).unlink(missing_ok=True)
+            from ..picking.learn import record_ctx
+
+            record_ctx(ctx, old["id"], "deleted", before={"start": old["start"], "end": old["end"], "status": old["status"]}, actor="system")
             db.execute("DELETE FROM clips WHERE id = ?", (old["id"],))
         if kept:
             def _covered(c: Candidate) -> bool:
@@ -576,6 +665,10 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
             prog.update("metadata", (rank - rank0) / max(1, len(candidates)))
             clip_ids.append(insert_clip(ctx, project, c, rank, m, opts, weights, total=total, reasons=reasons, origin="quick" if quick else "auto", llm=bool(ai), category=(ai or {}).get("category")))
         prog.done("metadata", llm_note or ("Local AI + extractive" if use_llm else "Extractive (from the speaker's own words)"))
+        if settings.shadow_candidates and not quick:  # record every moment for learning; never changes the clips
+            from ..picking.funnel import shadow
+
+            shadow(ctx, db.one("SELECT * FROM projects WHERE id = ?", (project["id"],)), transcript, curves, clip_ids)
 
         # 8. Captions: word tracks are burned in during render ------------------------
         prog.start("captions")
@@ -634,6 +727,32 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
     finally:
         if not settings.keep_intermediates:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _wait_for_claude(ctx: AppContext, db, project: dict, job: dict, transcript: Transcript, curves, prog: Progress, settings: UserSettings) -> None:
+    """Claude picker: build the first bundle of cards, then stop with the video waiting for Claude Desktop.
+    Old clips are replaced as in rules mode (posted ones always stay; approved and hand-made ones with keep_clips)."""
+    from ..picking.funnel import prepare_for_claude
+
+    prog.start("highlights", "Finding and ranking moments…")
+    project = db.one("SELECT * FROM projects WHERE id = ?", (project["id"],))
+    pick = prepare_for_claude(ctx, project, transcript, curves)
+    prog.done("highlights", f"{len(pick.get('cards') or [])} cards ready for Claude")
+    keep = bool((job.get("payload") or {}).get("keep_clips"))
+    posted = posted_ids(db)
+    for old in db.query("SELECT id, start, \"end\", status, analysis, render_path, thumb_path FROM clips WHERE project_id = ?", (project["id"],)):
+        if old["id"] in posted or (keep and (old["status"] == "approved" or (old["analysis"] or {}).get("origin") in ("manual", "ai", "claude", "rescued"))):
+            continue
+        for p in (old["render_path"], old["thumb_path"]):
+            if p:
+                Path(p).unlink(missing_ok=True)
+        from ..picking.learn import record_ctx
+
+        record_ctx(ctx, old["id"], "deleted", before={"start": old["start"], "end": old["end"], "status": old["status"]}, actor="system")
+        db.execute("DELETE FROM clips WHERE id = ?", (old["id"],))
+    for key in ("score", "metadata", "captions", "sections", "render"):
+        prog.skip(key, "Waiting for Claude")
+    db.update("projects", project["id"], {"status": "ready", "error": None})
 
 
 # --------------------------------------------------------------------------- render

@@ -1,0 +1,2146 @@
+{
+ "action_audio_only": {
+  "cands": [
+   {
+    "end": 127.25,
+    "extras": {
+     "criteria": {
+      "audio": "Audio impact",
+      "context": "Clean cut points",
+      "emotion": "Streamer reaction",
+      "hook": "Opening intensity",
+      "story": "Build-up and payoff",
+      "value": "Replay heat (YouTube)",
+      "visual": "On-screen action"
+     },
+     "mode": "action",
+     "peak_t": 120.5,
+     "sentences": [
+      {
+       "end": 113.481,
+       "start": 108.154,
+       "text": "I remember when I was twenty two and I had nothing in the bank."
+      },
+      {
+       "end": 117.827,
+       "start": 114.038,
+       "text": "I was spending eight dollars on coffee every single day."
+      },
+      {
+       "end": 122.173,
+       "start": 118.385,
+       "text": "That adds up to almost three thousand dollars a year."
+      },
+      {
+       "end": 126.904,
+       "start": 122.731,
+       "text": "So I decided to track every single purchase for one month."
+      }
+     ],
+     "weights": {
+      "audio": 26.7,
+      "context": 6.7,
+      "emotion": 20.0,
+      "hook": 26.7,
+      "story": 20.0,
+      "value": 0.0,
+      "visual": 0.0
+     }
+    },
+    "i0": 23,
+    "i1": 27,
+    "reasons": [
+     "Big audio moment around 9s (gunfire, explosion or impact)",
+     "Streamer reacts (shouting, laughing or a reaction phrase)",
+     "Builds up to a clear payoff"
+    ],
+    "scores": {
+     "audio": 100.0,
+     "context": 84.0,
+     "emotion": 100.0,
+     "hook": 8.6,
+     "story": 100.0,
+     "value": 0,
+     "visual": 0.0
+    },
+    "start": 111.85,
+    "text": "had nothing in the bank. I was spending eight dollars on coffee every single day. That adds up to almost three thousand dollars a year. So I decided to track every single purchase for one month.",
+    "total": 88.4,
+    "w0": 259,
+    "w1": 295,
+    "weak": [
+     "Slow first 3 seconds; consider trimming the start"
+    ]
+   },
+   {
+    "end": 468.808,
+    "extras": {
+     "criteria": {
+      "audio": "Audio impact",
+      "context": "Clean cut points",
+      "emotion": "Streamer reaction",
+      "hook": "Opening intensity",
+      "story": "Build-up and payoff",
+      "value": "Replay heat (YouTube)",
+      "visual": "On-screen action"
+     },
+     "mode": "action",
+     "peak_t": 467.0,
+     "sentences": [
+      {
+       "end": 454.981,
+       "start": 450.808,
+       "text": "We were driving at full speed down the highway at night."
+      },
+      {
+       "end": 459.327,
+       "start": 455.538,
+       "text": "Oh my god the car flipped three times and exploded!"
+      },
+      {
+       "end": 462.904,
+       "start": 459.885,
+       "text": "No way, we survived with one percent health."
+      },
+      {
+       "end": 467.25,
+       "start": 463.462,
+       "text": "That was the best mission of the whole week honestly."
+      }
+     ],
+     "weights": {
+      "audio": 26.7,
+      "context": 6.7,
+      "emotion": 20.0,
+      "hook": 26.7,
+      "story": 20.0,
+      "value": 0.0,
+      "visual": 0.0
+     }
+    },
+    "i0": 96,
+    "i1": 100,
+    "reasons": [
+     "Peak of on-screen and audio intensity"
+    ],
+    "scores": {
+     "audio": 51.5,
+     "context": 88.0,
+     "emotion": 50.0,
+     "hook": 31.8,
+     "story": 56.8,
+     "value": 0,
+     "visual": 0.0
+    },
+    "start": 453.35,
+    "text": "down the highway at night. Oh my god the car flipped three times and exploded! No way, we survived with one percent health. That was the best mission of the whole week honestly.",
+    "total": 49.2,
+    "w0": 1052,
+    "w1": 1085,
+    "weak": []
+   },
+   {
+    "end": 391.138,
+    "extras": {
+     "criteria": {
+      "audio": "Audio impact",
+      "context": "Clean cut points",
+      "emotion": "Streamer reaction",
+      "hook": "Opening intensity",
+      "story": "Build-up and payoff",
+      "value": "Replay heat (YouTube)",
+      "visual": "On-screen action"
+     },
+     "mode": "action",
+     "peak_t": 377.0,
+     "sentences": [
+      {
+       "end": 361.519,
+       "start": 357.346,
+       "text": "We were driving at full speed down the highway at night."
+      },
+      {
+       "end": 365.865,
+       "start": 362.077,
+       "text": "Oh my god the car flipped three times and exploded!"
+      },
+      {
+       "end": 369.442,
+       "start": 366.423,
+       "text": "No way, we survived with one percent health."
+      },
+      {
+       "end": 373.788,
+       "start": 370.0,
+       "text": "That was the best mission of the whole week honestly."
+      },
+      {
+       "end": 377.75,
+       "start": 374.346,
+       "text": "Here's the secret nobody tells you about saving money."
+      },
+      {
+       "end": 382.481,
+       "start": 378.308,
+       "text": "Most people think they need a bigger salary to get rich."
+      },
+      {
+       "end": 387.981,
+       "start": 383.038,
+       "text": "But the truth is your daily habits matter far more than your income."
+      },
+      {
+       "end": 393.865,
+       "start": 388.538,
+       "text": "I remember when I was twenty two and I had nothing in the bank."
+      }
+     ],
+     "weights": {
+      "audio": 26.7,
+      "context": 6.7,
+      "emotion": 20.0,
+      "hook": 26.7,
+      "story": 20.0,
+      "value": 0.0,
+      "visual": 0.0
+     }
+    },
+    "i0": 76,
+    "i1": 84,
+    "reasons": [
+     "Streamer reacts (shouting, laughing or a reaction phrase)"
+    ],
+    "scores": {
+     "audio": 52.9,
+     "context": 86.0,
+     "emotion": 54.0,
+     "hook": 29.6,
+     "story": 54.7,
+     "value": 0,
+     "visual": 0.0
+    },
+    "start": 360.273,
+    "text": "the highway at night. Oh my god the car flipped three times and exploded! No way, we survived with one percent health. That was the best mission of the whole week honestly. Here's the secret nobody tells you about saving money. Most people think they need a bigger salary to get rich. But the truth is your daily habits matter far more than your income. I remember when I was twenty two",
+    "total": 48.8,
+    "w0": 836,
+    "w1": 908,
+    "weak": []
+   },
+   {
+    "end": 423.869,
+    "extras": {
+     "criteria": {
+      "audio": "Audio impact",
+      "context": "Clean cut points",
+      "emotion": "Streamer reaction",
+      "hook": "Opening intensity",
+      "story": "Build-up and payoff",
+      "value": "Replay heat (YouTube)",
+      "visual": "On-screen action"
+     },
+     "mode": "action",
+     "peak_t": 414.5,
+     "sentences": [
+      {
+       "end": 393.865,
+       "start": 388.538,
+       "text": "I remember when I was twenty two and I had nothing in the bank."
+      },
+      {
+       "end": 398.212,
+       "start": 394.423,
+       "text": "I was spending eight dollars on coffee every single day."
+      },
+      {
+       "end": 402.558,
+       "start": 398.769,
+       "text": "That adds up to almost three thousand dollars a year."
+      },
+      {
+       "end": 407.288,
+       "start": 403.115,
+       "text": "So I decided to track every single purchase for one month."
+      },
+      {
+       "end": 412.788,
+       "start": 407.846,
+       "text": "You should try it because it will shock you how much you waste."
+      },
+      {
+       "end": 417.904,
+       "start": 413.346,
+       "text": "And that's why I tell everyone to start with tracking, not budgeting."
+      },
+      {
+       "end": 421.481,
+       "start": 418.462,
+       "text": "Why do casinos always win in the end?"
+      },
+      {
+       "end": 425.827,
+       "start": 422.038,
+       "text": "The house edge is small but it never goes away."
+      }
+     ],
+     "weights": {
+      "audio": 26.7,
+      "context": 6.7,
+      "emotion": 20.0,
+      "hook": 26.7,
+      "story": 20.0,
+      "value": 0.0,
+      "visual": 0.0
+     }
+    },
+    "i0": 83,
+    "i1": 91,
+    "reasons": [
+     "Peak of on-screen and audio intensity"
+    ],
+    "scores": {
+     "audio": 55.3,
+     "context": 75.0,
+     "emotion": 40.2,
+     "hook": 18.9,
+     "story": 57.9,
+     "value": 0,
+     "visual": 0.0
+    },
+    "start": 393.004,
+    "text": "in the bank. I was spending eight dollars on coffee every single day. That adds up to almost three thousand dollars a year. So I decided to track every single purchase for one month. You should try it because it will shock you how much you waste. And that's why I tell everyone to start with tracking, not budgeting. Why do casinos always win in the end? The house edge is small",
+    "total": 44.4,
+    "w0": 912,
+    "w1": 984,
+    "weak": [
+     "Has quiet stretches with little happening",
+     "Slow first 3 seconds; consider trimming the start"
+    ]
+   }
+  ],
+  "stats": {
+   "peaks": 21,
+   "selected": 4,
+   "target": 4,
+   "windows": 21
+  }
+ },
+ "action_heat": {
+  "cands": [
+   {
+    "end": 258.562,
+    "extras": {
+     "criteria": {
+      "audio": "Audio impact",
+      "context": "Clean cut points",
+      "emotion": "Streamer reaction",
+      "hook": "Opening intensity",
+      "story": "Build-up and payoff",
+      "value": "Replay heat (YouTube)",
+      "visual": "On-screen action"
+     },
+     "mode": "action",
+     "peak_t": 251.5,
+     "sentences": [
+      {
+       "end": 244.019,
+       "start": 239.462,
+       "text": "I watched a guy hit a jackpot of fifty thousand dollars once."
+      },
+      {
+       "end": 248.75,
+       "start": 244.577,
+       "text": "He laughed so hard, haha, he nearly fell off the chair."
+      },
+      {
+       "end": 253.481,
+       "start": 249.308,
+       "text": "Then he lost every single dollar of it within two hours."
+      },
+      {
+       "end": 258.212,
+       "start": 254.038,
+       "text": "That's the craziest thing I have ever seen in my life."
+      }
+     ],
+     "weights": {
+      "audio": 19.0,
+      "context": 4.8,
+      "emotion": 14.3,
+      "hook": 19.0,
+      "story": 14.3,
+      "value": 9.5,
+      "visual": 19.0
+     }
+    },
+    "i0": 51,
+    "i1": 55,
+    "reasons": [
+     "Big audio moment around 9s (gunfire, explosion or impact)",
+     "Streamer reacts (shouting, laughing or a reaction phrase)",
+     "Fast on-screen action",
+     "Kill feed / HUD event in the corner",
+     "Builds up to a clear payoff"
+    ],
+    "scores": {
+     "audio": 100.0,
+     "context": 82.0,
+     "emotion": 100.0,
+     "hook": 11.0,
+     "story": 100.0,
+     "value": 0,
+     "visual": 89.9
+    },
+    "start": 242.773,
+    "text": "fifty thousand dollars once. He laughed so hard, haha, he nearly fell off the chair. Then he lost every single dollar of it within two hours. That's the craziest thing I have ever seen in my life.",
+    "total": 81.4,
+    "w0": 563,
+    "w1": 600,
+    "weak": [
+     "Slow first 3 seconds; consider trimming the start"
+    ]
+   },
+   {
+    "end": 408.908,
+    "extras": {
+     "criteria": {
+      "audio": "Audio impact",
+      "context": "Clean cut points",
+      "emotion": "Streamer reaction",
+      "hook": "Opening intensity",
+      "story": "Build-up and payoff",
+      "value": "Replay heat (YouTube)",
+      "visual": "On-screen action"
+     },
+     "mode": "action",
+     "peak_t": 401.5,
+     "sentences": [
+      {
+       "end": 393.865,
+       "start": 388.538,
+       "text": "I remember when I was twenty two and I had nothing in the bank."
+      },
+      {
+       "end": 398.212,
+       "start": 394.423,
+       "text": "I was spending eight dollars on coffee every single day."
+      },
+      {
+       "end": 402.558,
+       "start": 398.769,
+       "text": "That adds up to almost three thousand dollars a year."
+      },
+      {
+       "end": 407.288,
+       "start": 403.115,
+       "text": "So I decided to track every single purchase for one month."
+      },
+      {
+       "end": 412.788,
+       "start": 407.846,
+       "text": "You should try it because it will shock you how much you waste."
+      }
+     ],
+     "weights": {
+      "audio": 19.0,
+      "context": 4.8,
+      "emotion": 14.3,
+      "hook": 19.0,
+      "story": 14.3,
+      "value": 9.5,
+      "visual": 19.0
+     }
+    },
+    "i0": 83,
+    "i1": 88,
+    "reasons": [
+     "Big audio moment around 8s (gunfire, explosion or impact)",
+     "Streamer reacts (shouting, laughing or a reaction phrase)",
+     "Kill feed / HUD event in the corner",
+     "Builds up to a clear payoff"
+    ],
+    "scores": {
+     "audio": 100.0,
+     "context": 74.0,
+     "emotion": 100.0,
+     "hook": 9.0,
+     "story": 100.0,
+     "value": 0,
+     "visual": 50.1
+    },
+    "start": 393.004,
+    "text": "in the bank. I was spending eight dollars on coffee every single day. That adds up to almost three thousand dollars a year. So I decided to track every single purchase for one month. You should try",
+    "total": 74.3,
+    "w0": 912,
+    "w1": 949,
+    "weak": [
+     "Has quiet stretches with little happening",
+     "Slow first 3 seconds; consider trimming the start"
+    ]
+   },
+   {
+    "end": 120.985,
+    "extras": {
+     "criteria": {
+      "audio": "Audio impact",
+      "context": "Clean cut points",
+      "emotion": "Streamer reaction",
+      "hook": "Opening intensity",
+      "story": "Build-up and payoff",
+      "value": "Replay heat (YouTube)",
+      "visual": "On-screen action"
+     },
+     "mode": "action",
+     "peak_t": 116.0,
+     "sentences": [
+      {
+       "end": 107.596,
+       "start": 102.654,
+       "text": "But the truth is your daily habits matter far more than your income."
+      },
+      {
+       "end": 113.481,
+       "start": 108.154,
+       "text": "I remember when I was twenty two and I had nothing in the bank."
+      },
+      {
+       "end": 117.827,
+       "start": 114.038,
+       "text": "I was spending eight dollars on coffee every single day."
+      },
+      {
+       "end": 122.173,
+       "start": 118.385,
+       "text": "That adds up to almost three thousand dollars a year."
+      }
+     ],
+     "weights": {
+      "audio": 19.0,
+      "context": 4.8,
+      "emotion": 14.3,
+      "hook": 19.0,
+      "story": 14.3,
+      "value": 9.5,
+      "visual": 19.0
+     }
+    },
+    "i0": 22,
+    "i1": 26,
+    "reasons": [
+     "Viewers replay this part often (YouTube \u201cMost replayed\u201d)"
+    ],
+    "scores": {
+     "audio": 52.6,
+     "context": 100.0,
+     "emotion": 44.7,
+     "hook": 30.6,
+     "story": 44.9,
+     "value": 100.0,
+     "visual": 18.2
+    },
+    "start": 105.196,
+    "text": "habits matter far more than your income. I remember when I was twenty two and I had nothing in the bank. I was spending eight dollars on coffee every single day. That adds up to almost three thousand",
+    "total": 46.9,
+    "w0": 243,
+    "w1": 281,
+    "weak": []
+   },
+   {
+    "end": 315.446,
+    "extras": {
+     "criteria": {
+      "audio": "Audio impact",
+      "context": "Clean cut points",
+      "emotion": "Streamer reaction",
+      "hook": "Opening intensity",
+      "story": "Build-up and payoff",
+      "value": "Replay heat (YouTube)",
+      "visual": "On-screen action"
+     },
+     "mode": "action",
+     "peak_t": 301.5,
+     "sentences": [
+      {
+       "end": 289.019,
+       "start": 284.846,
+       "text": "Most people think they need a bigger salary to get rich."
+      },
+      {
+       "end": 294.519,
+       "start": 289.577,
+       "text": "But the truth is your daily habits matter far more than your income."
+      },
+      {
+       "end": 300.404,
+       "start": 295.077,
+       "text": "I remember when I was twenty two and I had nothing in the bank."
+      },
+      {
+       "end": 304.75,
+       "start": 300.962,
+       "text": "I was spending eight dollars on coffee every single day."
+      },
+      {
+       "end": 309.096,
+       "start": 305.308,
+       "text": "That adds up to almost three thousand dollars a year."
+      },
+      {
+       "end": 313.827,
+       "start": 309.654,
+       "text": "So I decided to track every single purchase for one month."
+      },
+      {
+       "end": 319.327,
+       "start": 314.385,
+       "text": "You should try it because it will shock you how much you waste."
+      }
+     ],
+     "weights": {
+      "audio": 19.0,
+      "context": 4.8,
+      "emotion": 14.3,
+      "hook": 19.0,
+      "story": 14.3,
+      "value": 9.5,
+      "visual": 19.0
+     }
+    },
+    "i0": 61,
+    "i1": 68,
+    "reasons": [
+     "Peak of on-screen and audio intensity"
+    ],
+    "scores": {
+     "audio": 55.7,
+     "context": 83.0,
+     "emotion": 26.8,
+     "hook": 12.6,
+     "story": 51.1,
+     "value": 0,
+     "visual": 15.0
+    },
+    "start": 284.696,
+    "text": "Most people think they need a bigger salary to get rich. But the truth is your daily habits matter far more than your income. I remember when I was twenty two and I had nothing in the bank. I was spending eight dollars on coffee every single day. That adds up to almost three thousand dollars a year. So I decided to track every single purchase for one month. You should try",
+    "total": 31.2,
+    "w0": 660,
+    "w1": 732,
+    "weak": [
+     "Slow first 3 seconds; consider trimming the start"
+    ]
+   }
+  ],
+  "stats": {
+   "peaks": 7,
+   "reason": "4 of the 6 clips you asked for: only 4 separate moments scored above the minimum quality (0/100). Weak moments are skipped rather than padded. Lower \u201cMinimum score\u201d in Settings \u2192 Basics to get more.",
+   "selected": 4,
+   "target": 6,
+   "windows": 7
+  }
+ },
+ "action_video": {
+  "cands": [
+   {
+    "end": 422.715,
+    "extras": {
+     "criteria": {
+      "audio": "Audio impact",
+      "context": "Clean cut points",
+      "emotion": "Streamer reaction",
+      "hook": "Opening intensity",
+      "story": "Build-up and payoff",
+      "value": "Replay heat (YouTube)",
+      "visual": "On-screen action"
+     },
+     "mode": "action",
+     "peak_t": 415.5,
+     "sentences": [
+      {
+       "end": 402.558,
+       "start": 398.769,
+       "text": "That adds up to almost three thousand dollars a year."
+      },
+      {
+       "end": 407.288,
+       "start": 403.115,
+       "text": "So I decided to track every single purchase for one month."
+      },
+      {
+       "end": 412.788,
+       "start": 407.846,
+       "text": "You should try it because it will shock you how much you waste."
+      },
+      {
+       "end": 417.904,
+       "start": 413.346,
+       "text": "And that's why I tell everyone to start with tracking, not budgeting."
+      },
+      {
+       "end": 421.481,
+       "start": 418.462,
+       "text": "Why do casinos always win in the end?"
+      },
+      {
+       "end": 425.827,
+       "start": 422.038,
+       "text": "The house edge is small but it never goes away."
+      }
+     ],
+     "weights": {
+      "audio": 21.1,
+      "context": 5.3,
+      "emotion": 15.8,
+      "hook": 21.1,
+      "story": 15.8,
+      "value": 0.0,
+      "visual": 21.1
+     }
+    },
+    "i0": 85,
+    "i1": 91,
+    "reasons": [
+     "Big audio moment around 16s (gunfire, explosion or impact)",
+     "Streamer reacts (shouting, laughing or a reaction phrase)",
+     "Kill feed / HUD event in the corner",
+     "Builds up to a clear payoff"
+    ],
+    "scores": {
+     "audio": 100.0,
+     "context": 86.7,
+     "emotion": 100.0,
+     "hook": 100.0,
+     "story": 100.0,
+     "value": 0,
+     "visual": 43.5
+    },
+    "start": 399.388,
+    "text": "adds up to almost three thousand dollars a year. So I decided to track every single purchase for one month. You should try it because it will shock you how much you waste. And that's why I tell everyone to start with tracking, not budgeting. Why do casinos always win in the end? The house",
+    "total": 99.3,
+    "w0": 926,
+    "w1": 981,
+    "weak": []
+   },
+   {
+    "end": 258.562,
+    "extras": {
+     "criteria": {
+      "audio": "Audio impact",
+      "context": "Clean cut points",
+      "emotion": "Streamer reaction",
+      "hook": "Opening intensity",
+      "story": "Build-up and payoff",
+      "value": "Replay heat (YouTube)",
+      "visual": "On-screen action"
+     },
+     "mode": "action",
+     "peak_t": 251.5,
+     "sentences": [
+      {
+       "end": 244.019,
+       "start": 239.462,
+       "text": "I watched a guy hit a jackpot of fifty thousand dollars once."
+      },
+      {
+       "end": 248.75,
+       "start": 244.577,
+       "text": "He laughed so hard, haha, he nearly fell off the chair."
+      },
+      {
+       "end": 253.481,
+       "start": 249.308,
+       "text": "Then he lost every single dollar of it within two hours."
+      },
+      {
+       "end": 258.212,
+       "start": 254.038,
+       "text": "That's the craziest thing I have ever seen in my life."
+      }
+     ],
+     "weights": {
+      "audio": 21.1,
+      "context": 5.3,
+      "emotion": 15.8,
+      "hook": 21.1,
+      "story": 15.8,
+      "value": 0.0,
+      "visual": 21.1
+     }
+    },
+    "i0": 51,
+    "i1": 55,
+    "reasons": [
+     "Big audio moment around 9s (gunfire, explosion or impact)",
+     "Streamer reacts (shouting, laughing or a reaction phrase)",
+     "Fast on-screen action",
+     "Kill feed / HUD event in the corner",
+     "Builds up to a clear payoff"
+    ],
+    "scores": {
+     "audio": 100.0,
+     "context": 88.0,
+     "emotion": 100.0,
+     "hook": 12.9,
+     "story": 100.0,
+     "value": 0,
+     "visual": 89.9
+    },
+    "start": 242.773,
+    "text": "fifty thousand dollars once. He laughed so hard, haha, he nearly fell off the chair. Then he lost every single dollar of it within two hours. That's the craziest thing I have ever seen in my life.",
+    "total": 92.1,
+    "w0": 563,
+    "w1": 600,
+    "weak": [
+     "Slow first 3 seconds; consider trimming the start"
+    ]
+   },
+   {
+    "end": 159.6,
+    "extras": {
+     "criteria": {
+      "audio": "Audio impact",
+      "context": "Clean cut points",
+      "emotion": "Streamer reaction",
+      "hook": "Opening intensity",
+      "story": "Build-up and payoff",
+      "value": "Replay heat (YouTube)",
+      "visual": "On-screen action"
+     },
+     "mode": "action",
+     "peak_t": 152.5,
+     "sentences": [
+      {
+       "end": 145.442,
+       "start": 141.654,
+       "text": "The house edge is small but it never goes away."
+      },
+      {
+       "end": 150.558,
+       "start": 146.0,
+       "text": "I watched a guy hit a jackpot of fifty thousand dollars once."
+      },
+      {
+       "end": 155.288,
+       "start": 151.115,
+       "text": "He laughed so hard, haha, he nearly fell off the chair."
+      },
+      {
+       "end": 160.019,
+       "start": 155.846,
+       "text": "Then he lost every single dollar of it within two hours."
+      }
+     ],
+     "weights": {
+      "audio": 21.1,
+      "context": 5.3,
+      "emotion": 15.8,
+      "hook": 21.1,
+      "story": 15.8,
+      "value": 0.0,
+      "visual": 21.1
+     }
+    },
+    "i0": 30,
+    "i1": 34,
+    "reasons": [
+     "Peak of on-screen and audio intensity"
+    ],
+    "scores": {
+     "audio": 49.0,
+     "context": 94.0,
+     "emotion": 50.0,
+     "hook": 17.6,
+     "story": 49.9,
+     "value": 0,
+     "visual": 20.5
+    },
+    "start": 143.812,
+    "text": "but it never goes away. I watched a guy hit a jackpot of fifty thousand dollars once. He laughed so hard, haha, he nearly fell off the chair. Then he lost every single dollar of it within two",
+    "total": 38.4,
+    "w0": 333,
+    "w1": 371,
+    "weak": [
+     "Slow first 3 seconds; consider trimming the start"
+    ]
+   },
+   {
+    "end": 315.446,
+    "extras": {
+     "criteria": {
+      "audio": "Audio impact",
+      "context": "Clean cut points",
+      "emotion": "Streamer reaction",
+      "hook": "Opening intensity",
+      "story": "Build-up and payoff",
+      "value": "Replay heat (YouTube)",
+      "visual": "On-screen action"
+     },
+     "mode": "action",
+     "peak_t": 301.5,
+     "sentences": [
+      {
+       "end": 289.019,
+       "start": 284.846,
+       "text": "Most people think they need a bigger salary to get rich."
+      },
+      {
+       "end": 294.519,
+       "start": 289.577,
+       "text": "But the truth is your daily habits matter far more than your income."
+      },
+      {
+       "end": 300.404,
+       "start": 295.077,
+       "text": "I remember when I was twenty two and I had nothing in the bank."
+      },
+      {
+       "end": 304.75,
+       "start": 300.962,
+       "text": "I was spending eight dollars on coffee every single day."
+      },
+      {
+       "end": 309.096,
+       "start": 305.308,
+       "text": "That adds up to almost three thousand dollars a year."
+      },
+      {
+       "end": 313.827,
+       "start": 309.654,
+       "text": "So I decided to track every single purchase for one month."
+      },
+      {
+       "end": 319.327,
+       "start": 314.385,
+       "text": "You should try it because it will shock you how much you waste."
+      }
+     ],
+     "weights": {
+      "audio": 21.1,
+      "context": 5.3,
+      "emotion": 15.8,
+      "hook": 21.1,
+      "story": 15.8,
+      "value": 0.0,
+      "visual": 21.1
+     }
+    },
+    "i0": 61,
+    "i1": 68,
+    "reasons": [
+     "Peak of on-screen and audio intensity"
+    ],
+    "scores": {
+     "audio": 55.7,
+     "context": 88.0,
+     "emotion": 26.8,
+     "hook": 14.9,
+     "story": 53.0,
+     "value": 0,
+     "visual": 15.0
+    },
+    "start": 284.696,
+    "text": "Most people think they need a bigger salary to get rich. But the truth is your daily habits matter far more than your income. I remember when I was twenty two and I had nothing in the bank. I was spending eight dollars on coffee every single day. That adds up to almost three thousand dollars a year. So I decided to track every single purchase for one month. You should try",
+    "total": 35.7,
+    "w0": 660,
+    "w1": 732,
+    "weak": [
+     "Slow first 3 seconds; consider trimming the start"
+    ]
+   },
+   {
+    "end": 371.446,
+    "extras": {
+     "criteria": {
+      "audio": "Audio impact",
+      "context": "Clean cut points",
+      "emotion": "Streamer reaction",
+      "hook": "Opening intensity",
+      "story": "Build-up and payoff",
+      "value": "Replay heat (YouTube)",
+      "visual": "On-screen action"
+     },
+     "mode": "action",
+     "peak_t": 362.0,
+     "sentences": [
+      {
+       "end": 342.212,
+       "start": 338.038,
+       "text": "He laughed so hard, haha, he nearly fell off the chair."
+      },
+      {
+       "end": 346.942,
+       "start": 342.769,
+       "text": "Then he lost every single dollar of it within two hours."
+      },
+      {
+       "end": 351.673,
+       "start": 347.5,
+       "text": "That's the craziest thing I have ever seen in my life."
+      },
+      {
+       "end": 356.788,
+       "start": 352.231,
+       "text": "Let me tell you about the police chase in the game yesterday."
+      },
+      {
+       "end": 361.519,
+       "start": 357.346,
+       "text": "We were driving at full speed down the highway at night."
+      },
+      {
+       "end": 365.865,
+       "start": 362.077,
+       "text": "Oh my god the car flipped three times and exploded!"
+      },
+      {
+       "end": 369.442,
+       "start": 366.423,
+       "text": "No way, we survived with one percent health."
+      },
+      {
+       "end": 373.788,
+       "start": 370.0,
+       "text": "That was the best mission of the whole week honestly."
+      }
+     ],
+     "weights": {
+      "audio": 21.1,
+      "context": 5.3,
+      "emotion": 15.8,
+      "hook": 21.1,
+      "story": 15.8,
+      "value": 0.0,
+      "visual": 21.1
+     }
+    },
+    "i0": 72,
+    "i1": 80,
+    "reasons": [
+     "Peak of on-screen and audio intensity"
+    ],
+    "scores": {
+     "audio": 50.1,
+     "context": 88.0,
+     "emotion": 50.0,
+     "hook": 10.0,
+     "story": 49.8,
+     "value": 0,
+     "visual": 14.4
+    },
+    "start": 340.581,
+    "text": "nearly fell off the chair. Then he lost every single dollar of it within two hours. That's the craziest thing I have ever seen in my life. Let me tell you about the police chase in the game yesterday. We were driving at full speed down the highway at night. Oh my god the car flipped three times and exploded! No way, we survived with one percent health. That was the best",
+    "total": 35.4,
+    "w0": 790,
+    "w1": 862,
+    "weak": [
+     "Slow first 3 seconds; consider trimming the start"
+    ]
+   },
+   {
+    "end": 463.254,
+    "extras": {
+     "criteria": {
+      "audio": "Audio impact",
+      "context": "Clean cut points",
+      "emotion": "Streamer reaction",
+      "hook": "Opening intensity",
+      "story": "Build-up and payoff",
+      "value": "Replay heat (YouTube)",
+      "visual": "On-screen action"
+     },
+     "mode": "action",
+     "peak_t": 456.0,
+     "sentences": [
+      {
+       "end": 450.25,
+       "start": 445.692,
+       "text": "Let me tell you about the police chase in the game yesterday."
+      },
+      {
+       "end": 454.981,
+       "start": 450.808,
+       "text": "We were driving at full speed down the highway at night."
+      },
+      {
+       "end": 459.327,
+       "start": 455.538,
+       "text": "Oh my god the car flipped three times and exploded!"
+      },
+      {
+       "end": 462.904,
+       "start": 459.885,
+       "text": "No way, we survived with one percent health."
+      }
+     ],
+     "weights": {
+      "audio": 21.1,
+      "context": 5.3,
+      "emotion": 15.8,
+      "hook": 21.1,
+      "story": 15.8,
+      "value": 0.0,
+      "visual": 21.1
+     }
+    },
+    "i0": 95,
+    "i1": 99,
+    "reasons": [
+     "Peak of on-screen and audio intensity"
+    ],
+    "scores": {
+     "audio": 48.8,
+     "context": 94.0,
+     "emotion": 50.0,
+     "hook": 12.0,
+     "story": 47.1,
+     "value": 0,
+     "visual": 15.3
+    },
+    "start": 447.465,
+    "text": "about the police chase in the game yesterday. We were driving at full speed down the highway at night. Oh my god the car flipped three times and exploded! No way, we survived with one percent health.",
+    "total": 35.4,
+    "w0": 1038,
+    "w1": 1075,
+    "weak": [
+     "Slow first 3 seconds; consider trimming the start"
+    ]
+   }
+  ],
+  "stats": {
+   "peaks": 11,
+   "selected": 6,
+   "target": 6,
+   "windows": 11
+  }
+ },
+ "highlights_heat": {
+  "cands": [
+   {
+    "end": 145.721,
+    "extras": {
+     "sentences": [
+      {
+       "end": 132.404,
+       "start": 127.462,
+       "text": "You should try it because it will shock you how much you waste."
+      },
+      {
+       "end": 137.519,
+       "start": 132.962,
+       "text": "And that's why I tell everyone to start with tracking, not budgeting."
+      },
+      {
+       "end": 141.096,
+       "start": 138.077,
+       "text": "Why do casinos always win in the end?"
+      },
+      {
+       "end": 145.442,
+       "start": 141.654,
+       "text": "The house edge is small but it never goes away."
+      }
+     ]
+    },
+    "i0": 27,
+    "i1": 31,
+    "reasons": [
+     "Ends on a complete sentence",
+     "Has a clear payoff/conclusion",
+     "Actionable advice or clear explanation",
+     "Viewers replay this part often (YouTube \u201cMost replayed\u201d, +10)"
+    ],
+    "scores": {
+     "audio": 85.0,
+     "context": 98.4,
+     "emotion": 56.6,
+     "hook": 49.0,
+     "replay": 10.0,
+     "story": 15.0,
+     "value": 100.0,
+     "visual": 72.0
+    },
+    "start": 127.312,
+    "text": "You should try it because it will shock you how much you waste. And that's why I tell everyone to start with tracking, not budgeting. Why do casinos always win in the end? The house edge is small but it never goes away.",
+    "total": 78.4,
+    "w0": 295,
+    "w1": 338,
+    "weak": []
+   },
+   {
+    "end": 102.375,
+    "extras": {
+     "sentences": [
+      {
+       "end": 89.058,
+       "start": 86.038,
+       "text": "No way, we survived with one percent health."
+      },
+      {
+       "end": 93.404,
+       "start": 89.615,
+       "text": "That was the best mission of the whole week honestly."
+      },
+      {
+       "end": 97.365,
+       "start": 93.962,
+       "text": "Here's the secret nobody tells you about saving money."
+      },
+      {
+       "end": 102.096,
+       "start": 97.923,
+       "text": "Most people think they need a bigger salary to get rich."
+      }
+     ]
+    },
+    "i0": 18,
+    "i1": 22,
+    "reasons": [
+     "Opening includes a concrete number",
+     "Ends on a complete sentence",
+     "Emotionally charged language",
+     "Takes a strong/controversial stance",
+     "Actionable advice or clear explanation",
+     "Viewers replay this part often (YouTube \u201cMost replayed\u201d, +10)"
+    ],
+    "scores": {
+     "audio": 85.0,
+     "context": 85.6,
+     "emotion": 76.6,
+     "hook": 54.6,
+     "replay": 10.0,
+     "story": 15.0,
+     "value": 81.6,
+     "visual": 72.0
+    },
+    "start": 85.888,
+    "text": "No way, we survived with one percent health. That was the best mission of the whole week honestly. Here's the secret nobody tells you about saving money. Most people think they need a bigger salary to get rich.",
+    "total": 77.5,
+    "w0": 199,
+    "w1": 237,
+    "weak": []
+   },
+   {
+    "end": 20.298,
+    "extras": {
+     "sentences": [
+      {
+       "end": 3.904,
+       "start": 0.5,
+       "text": "Here's the secret nobody tells you about saving money."
+      },
+      {
+       "end": 8.635,
+       "start": 4.462,
+       "text": "Most people think they need a bigger salary to get rich."
+      },
+      {
+       "end": 14.135,
+       "start": 9.192,
+       "text": "But the truth is your daily habits matter far more than your income."
+      },
+      {
+       "end": 20.019,
+       "start": 14.692,
+       "text": "I remember when I was twenty two and I had nothing in the bank."
+      }
+     ]
+    },
+    "i0": 0,
+    "i1": 4,
+    "reasons": [
+     "Opening uses a strong hook phrase",
+     "Ends on a complete sentence",
+     "Emotionally charged language",
+     "Takes a strong/controversial stance",
+     "Personal story"
+    ],
+    "scores": {
+     "audio": 85.0,
+     "context": 87.0,
+     "emotion": 66.3,
+     "hook": 69.0,
+     "story": 63.0,
+     "value": 38.4,
+     "visual": 72.0
+    },
+    "start": 0.35,
+    "text": "Here's the secret nobody tells you about saving money. Most people think they need a bigger salary to get rich. But the truth is your daily habits matter far more than your income. I remember when I was twenty two and I had nothing in the bank.",
+    "total": 68.1,
+    "w0": 0,
+    "w1": 47,
+    "weak": []
+   },
+   {
+    "end": 231.26,
+    "extras": {
+     "sentences": [
+      {
+       "end": 206.942,
+       "start": 201.615,
+       "text": "I remember when I was twenty two and I had nothing in the bank."
+      },
+      {
+       "end": 211.288,
+       "start": 207.5,
+       "text": "I was spending eight dollars on coffee every single day."
+      },
+      {
+       "end": 215.635,
+       "start": 211.846,
+       "text": "That adds up to almost three thousand dollars a year."
+      },
+      {
+       "end": 220.365,
+       "start": 216.192,
+       "text": "So I decided to track every single purchase for one month."
+      },
+      {
+       "end": 225.865,
+       "start": 220.923,
+       "text": "You should try it because it will shock you how much you waste."
+      },
+      {
+       "end": 230.981,
+       "start": 226.423,
+       "text": "And that's why I tell everyone to start with tracking, not budgeting."
+      }
+     ]
+    },
+    "i0": 43,
+    "i1": 49,
+    "reasons": [
+     "Ends on a complete sentence",
+     "Has a clear payoff/conclusion",
+     "Actionable advice or clear explanation",
+     "Story with setup and resolution"
+    ],
+    "scores": {
+     "audio": 85.0,
+     "context": 97.1,
+     "emotion": 38.9,
+     "hook": 43.0,
+     "story": 100.0,
+     "value": 66.9,
+     "visual": 72.0
+    },
+    "start": 201.465,
+    "text": "I remember when I was twenty two and I had nothing in the bank. I was spending eight dollars on coffee every single day. That adds up to almost three thousand dollars a year. So I decided to track every single purchase for one month. You should try it because it will shock you how much you waste. And that's why I tell everyone to start with tracking, not budgeting.",
+    "total": 67.5,
+    "w0": 467,
+    "w1": 537,
+    "weak": []
+   },
+   {
+    "end": 122.452,
+    "extras": {
+     "sentences": [
+      {
+       "end": 107.596,
+       "start": 102.654,
+       "text": "But the truth is your daily habits matter far more than your income."
+      },
+      {
+       "end": 113.481,
+       "start": 108.154,
+       "text": "I remember when I was twenty two and I had nothing in the bank."
+      },
+      {
+       "end": 117.827,
+       "start": 114.038,
+       "text": "I was spending eight dollars on coffee every single day."
+      },
+      {
+       "end": 122.173,
+       "start": 118.385,
+       "text": "That adds up to almost three thousand dollars a year."
+      }
+     ]
+    },
+    "i0": 22,
+    "i1": 26,
+    "reasons": [
+     "Opening uses a strong hook phrase",
+     "Ends on a complete sentence",
+     "Takes a strong/controversial stance",
+     "Personal story",
+     "Viewers replay this part often (YouTube \u201cMost replayed\u201d, +10)"
+    ],
+    "scores": {
+     "audio": 85.0,
+     "context": 65.0,
+     "emotion": 50.7,
+     "hook": 46.0,
+     "replay": 10.0,
+     "story": 75.0,
+     "value": 31.4,
+     "visual": 72.0
+    },
+    "start": 102.504,
+    "text": "But the truth is your daily habits matter far more than your income. I remember when I was twenty two and I had nothing in the bank. I was spending eight dollars on coffee every single day. That adds up to almost three thousand dollars a year.",
+    "total": 65.8,
+    "w0": 237,
+    "w1": 284,
+    "weak": [
+     "Starts mid-thought (\u201cbut\u2026\u201d)"
+    ]
+   },
+   {
+    "end": 249.029,
+    "extras": {
+     "sentences": [
+      {
+       "end": 234.558,
+       "start": 231.538,
+       "text": "Why do casinos always win in the end?"
+      },
+      {
+       "end": 238.904,
+       "start": 235.115,
+       "text": "The house edge is small but it never goes away."
+      },
+      {
+       "end": 244.019,
+       "start": 239.462,
+       "text": "I watched a guy hit a jackpot of fifty thousand dollars once."
+      },
+      {
+       "end": 248.75,
+       "start": 244.577,
+       "text": "He laughed so hard, haha, he nearly fell off the chair."
+      }
+     ]
+    },
+    "i0": 49,
+    "i1": 53,
+    "reasons": [
+     "Opens with a question",
+     "Ends on a complete sentence",
+     "Contains laughter",
+     "Emotionally charged language",
+     "Actionable advice or clear explanation"
+    ],
+    "scores": {
+     "audio": 85.0,
+     "context": 86.1,
+     "emotion": 75.3,
+     "hook": 59.0,
+     "story": 15.0,
+     "value": 60.6,
+     "visual": 72.0
+    },
+    "start": 231.388,
+    "text": "Why do casinos always win in the end? The house edge is small but it never goes away. I watched a guy hit a jackpot of fifty thousand dollars once. He laughed so hard, haha, he nearly fell off the chair.",
+    "total": 65.3,
+    "w0": 537,
+    "w1": 578,
+    "weak": []
+   }
+  ],
+  "stats": {
+   "heatmap": true,
+   "selected": 6,
+   "sentences": 100,
+   "target": 6,
+   "topic_boundaries": 12,
+   "windows": 298
+  }
+ },
+ "highlights_plain": {
+  "cands": [
+   {
+    "end": 145.721,
+    "extras": {
+     "sentences": [
+      {
+       "end": 132.404,
+       "start": 127.462,
+       "text": "You should try it because it will shock you how much you waste."
+      },
+      {
+       "end": 137.519,
+       "start": 132.962,
+       "text": "And that's why I tell everyone to start with tracking, not budgeting."
+      },
+      {
+       "end": 141.096,
+       "start": 138.077,
+       "text": "Why do casinos always win in the end?"
+      },
+      {
+       "end": 145.442,
+       "start": 141.654,
+       "text": "The house edge is small but it never goes away."
+      }
+     ]
+    },
+    "i0": 27,
+    "i1": 31,
+    "reasons": [
+     "Ends on a complete sentence",
+     "Has a clear payoff/conclusion",
+     "Actionable advice or clear explanation"
+    ],
+    "scores": {
+     "audio": 85.0,
+     "context": 98.4,
+     "emotion": 56.6,
+     "hook": 49.0,
+     "story": 15.0,
+     "value": 100.0,
+     "visual": 72.0
+    },
+    "start": 127.312,
+    "text": "You should try it because it will shock you how much you waste. And that's why I tell everyone to start with tracking, not budgeting. Why do casinos always win in the end? The house edge is small but it never goes away.",
+    "total": 68.4,
+    "w0": 295,
+    "w1": 338,
+    "weak": []
+   },
+   {
+    "end": 20.298,
+    "extras": {
+     "sentences": [
+      {
+       "end": 3.904,
+       "start": 0.5,
+       "text": "Here's the secret nobody tells you about saving money."
+      },
+      {
+       "end": 8.635,
+       "start": 4.462,
+       "text": "Most people think they need a bigger salary to get rich."
+      },
+      {
+       "end": 14.135,
+       "start": 9.192,
+       "text": "But the truth is your daily habits matter far more than your income."
+      },
+      {
+       "end": 20.019,
+       "start": 14.692,
+       "text": "I remember when I was twenty two and I had nothing in the bank."
+      }
+     ]
+    },
+    "i0": 0,
+    "i1": 4,
+    "reasons": [
+     "Opening uses a strong hook phrase",
+     "Ends on a complete sentence",
+     "Emotionally charged language",
+     "Takes a strong/controversial stance",
+     "Personal story"
+    ],
+    "scores": {
+     "audio": 85.0,
+     "context": 87.0,
+     "emotion": 66.3,
+     "hook": 69.0,
+     "story": 63.0,
+     "value": 38.4,
+     "visual": 72.0
+    },
+    "start": 0.35,
+    "text": "Here's the secret nobody tells you about saving money. Most people think they need a bigger salary to get rich. But the truth is your daily habits matter far more than your income. I remember when I was twenty two and I had nothing in the bank.",
+    "total": 68.1,
+    "w0": 0,
+    "w1": 47,
+    "weak": []
+   },
+   {
+    "end": 102.375,
+    "extras": {
+     "sentences": [
+      {
+       "end": 89.058,
+       "start": 86.038,
+       "text": "No way, we survived with one percent health."
+      },
+      {
+       "end": 93.404,
+       "start": 89.615,
+       "text": "That was the best mission of the whole week honestly."
+      },
+      {
+       "end": 97.365,
+       "start": 93.962,
+       "text": "Here's the secret nobody tells you about saving money."
+      },
+      {
+       "end": 102.096,
+       "start": 97.923,
+       "text": "Most people think they need a bigger salary to get rich."
+      }
+     ]
+    },
+    "i0": 18,
+    "i1": 22,
+    "reasons": [
+     "Opening includes a concrete number",
+     "Ends on a complete sentence",
+     "Emotionally charged language",
+     "Takes a strong/controversial stance",
+     "Actionable advice or clear explanation"
+    ],
+    "scores": {
+     "audio": 85.0,
+     "context": 85.6,
+     "emotion": 76.6,
+     "hook": 54.6,
+     "story": 15.0,
+     "value": 81.6,
+     "visual": 72.0
+    },
+    "start": 85.888,
+    "text": "No way, we survived with one percent health. That was the best mission of the whole week honestly. Here's the secret nobody tells you about saving money. Most people think they need a bigger salary to get rich.",
+    "total": 67.5,
+    "w0": 199,
+    "w1": 237,
+    "weak": []
+   },
+   {
+    "end": 231.26,
+    "extras": {
+     "sentences": [
+      {
+       "end": 206.942,
+       "start": 201.615,
+       "text": "I remember when I was twenty two and I had nothing in the bank."
+      },
+      {
+       "end": 211.288,
+       "start": 207.5,
+       "text": "I was spending eight dollars on coffee every single day."
+      },
+      {
+       "end": 215.635,
+       "start": 211.846,
+       "text": "That adds up to almost three thousand dollars a year."
+      },
+      {
+       "end": 220.365,
+       "start": 216.192,
+       "text": "So I decided to track every single purchase for one month."
+      },
+      {
+       "end": 225.865,
+       "start": 220.923,
+       "text": "You should try it because it will shock you how much you waste."
+      },
+      {
+       "end": 230.981,
+       "start": 226.423,
+       "text": "And that's why I tell everyone to start with tracking, not budgeting."
+      }
+     ]
+    },
+    "i0": 43,
+    "i1": 49,
+    "reasons": [
+     "Ends on a complete sentence",
+     "Has a clear payoff/conclusion",
+     "Actionable advice or clear explanation",
+     "Story with setup and resolution"
+    ],
+    "scores": {
+     "audio": 85.0,
+     "context": 97.1,
+     "emotion": 38.9,
+     "hook": 43.0,
+     "story": 100.0,
+     "value": 66.9,
+     "visual": 72.0
+    },
+    "start": 201.465,
+    "text": "I remember when I was twenty two and I had nothing in the bank. I was spending eight dollars on coffee every single day. That adds up to almost three thousand dollars a year. So I decided to track every single purchase for one month. You should try it because it will shock you how much you waste. And that's why I tell everyone to start with tracking, not budgeting.",
+    "total": 67.5,
+    "w0": 467,
+    "w1": 537,
+    "weak": []
+   },
+   {
+    "end": 249.029,
+    "extras": {
+     "sentences": [
+      {
+       "end": 234.558,
+       "start": 231.538,
+       "text": "Why do casinos always win in the end?"
+      },
+      {
+       "end": 238.904,
+       "start": 235.115,
+       "text": "The house edge is small but it never goes away."
+      },
+      {
+       "end": 244.019,
+       "start": 239.462,
+       "text": "I watched a guy hit a jackpot of fifty thousand dollars once."
+      },
+      {
+       "end": 248.75,
+       "start": 244.577,
+       "text": "He laughed so hard, haha, he nearly fell off the chair."
+      }
+     ]
+    },
+    "i0": 49,
+    "i1": 53,
+    "reasons": [
+     "Opens with a question",
+     "Ends on a complete sentence",
+     "Contains laughter",
+     "Emotionally charged language",
+     "Actionable advice or clear explanation"
+    ],
+    "scores": {
+     "audio": 85.0,
+     "context": 86.1,
+     "emotion": 75.3,
+     "hook": 59.0,
+     "story": 15.0,
+     "value": 60.6,
+     "visual": 72.0
+    },
+    "start": 231.388,
+    "text": "Why do casinos always win in the end? The house edge is small but it never goes away. I watched a guy hit a jackpot of fifty thousand dollars once. He laughed so hard, haha, he nearly fell off the chair.",
+    "total": 65.3,
+    "w0": 537,
+    "w1": 578,
+    "weak": []
+   },
+   {
+    "end": 191.106,
+    "extras": {
+     "sentences": [
+      {
+       "end": 169.865,
+       "start": 165.308,
+       "text": "Let me tell you about the police chase in the game yesterday."
+      },
+      {
+       "end": 174.596,
+       "start": 170.423,
+       "text": "We were driving at full speed down the highway at night."
+      },
+      {
+       "end": 178.942,
+       "start": 175.154,
+       "text": "Oh my god the car flipped three times and exploded!"
+      },
+      {
+       "end": 182.519,
+       "start": 179.5,
+       "text": "No way, we survived with one percent health."
+      },
+      {
+       "end": 186.865,
+       "start": 183.077,
+       "text": "That was the best mission of the whole week honestly."
+      },
+      {
+       "end": 190.827,
+       "start": 187.423,
+       "text": "Here's the secret nobody tells you about saving money."
+      }
+     ]
+    },
+    "i0": 35,
+    "i1": 41,
+    "reasons": [
+     "Opening uses a strong hook phrase",
+     "Ends on a complete sentence",
+     "Emotionally charged language",
+     "Takes a strong/controversial stance",
+     "Actionable advice or clear explanation"
+    ],
+    "scores": {
+     "audio": 85.0,
+     "context": 86.6,
+     "emotion": 69.3,
+     "hook": 59.0,
+     "story": 27.0,
+     "value": 57.2,
+     "visual": 72.0
+    },
+    "start": 165.158,
+    "text": "Let me tell you about the police chase in the game yesterday. We were driving at full speed down the highway at night. Oh my god the car flipped three times and exploded! No way, we survived with one percent health. That was the best mission of the whole week honestly. Here's the secret nobody tells you about saving money.",
+    "total": 65.2,
+    "w0": 383,
+    "w1": 443,
+    "weak": []
+   }
+  ],
+  "stats": {
+   "selected": 6,
+   "sentences": 100,
+   "target": 6,
+   "topic_boundaries": 12,
+   "windows": 298
+  }
+ },
+ "merged": [
+  {
+   "end": 422.715,
+   "extras": {
+    "criteria": {
+     "audio": "Audio impact",
+     "context": "Clean cut points",
+     "emotion": "Streamer reaction",
+     "hook": "Opening intensity",
+     "story": "Build-up and payoff",
+     "value": "Replay heat (YouTube)",
+     "visual": "On-screen action"
+    },
+    "mode": "action",
+    "peak_t": 415.5,
+    "sentences": [
+     {
+      "end": 402.558,
+      "start": 398.769,
+      "text": "That adds up to almost three thousand dollars a year."
+     },
+     {
+      "end": 407.288,
+      "start": 403.115,
+      "text": "So I decided to track every single purchase for one month."
+     },
+     {
+      "end": 412.788,
+      "start": 407.846,
+      "text": "You should try it because it will shock you how much you waste."
+     },
+     {
+      "end": 417.904,
+      "start": 413.346,
+      "text": "And that's why I tell everyone to start with tracking, not budgeting."
+     },
+     {
+      "end": 421.481,
+      "start": 418.462,
+      "text": "Why do casinos always win in the end?"
+     },
+     {
+      "end": 425.827,
+      "start": 422.038,
+      "text": "The house edge is small but it never goes away."
+     }
+    ],
+    "weights": {
+     "audio": 21.1,
+     "context": 5.3,
+     "emotion": 15.8,
+     "hook": 21.1,
+     "story": 15.8,
+     "value": 0.0,
+     "visual": 21.1
+    }
+   },
+   "i0": 85,
+   "i1": 91,
+   "reasons": [
+    "Big audio moment around 16s (gunfire, explosion or impact)",
+    "Streamer reacts (shouting, laughing or a reaction phrase)",
+    "Kill feed / HUD event in the corner",
+    "Builds up to a clear payoff"
+   ],
+   "scores": {
+    "audio": 100.0,
+    "context": 86.7,
+    "emotion": 100.0,
+    "hook": 100.0,
+    "story": 100.0,
+    "value": 0,
+    "visual": 43.5
+   },
+   "start": 399.388,
+   "text": "adds up to almost three thousand dollars a year. So I decided to track every single purchase for one month. You should try it because it will shock you how much you waste. And that's why I tell everyone to start with tracking, not budgeting. Why do casinos always win in the end? The house",
+   "total": 99.3,
+   "w0": 926,
+   "w1": 981,
+   "weak": []
+  },
+  {
+   "end": 258.562,
+   "extras": {
+    "criteria": {
+     "audio": "Audio impact",
+     "context": "Clean cut points",
+     "emotion": "Streamer reaction",
+     "hook": "Opening intensity",
+     "story": "Build-up and payoff",
+     "value": "Replay heat (YouTube)",
+     "visual": "On-screen action"
+    },
+    "mode": "action",
+    "peak_t": 251.5,
+    "sentences": [
+     {
+      "end": 244.019,
+      "start": 239.462,
+      "text": "I watched a guy hit a jackpot of fifty thousand dollars once."
+     },
+     {
+      "end": 248.75,
+      "start": 244.577,
+      "text": "He laughed so hard, haha, he nearly fell off the chair."
+     },
+     {
+      "end": 253.481,
+      "start": 249.308,
+      "text": "Then he lost every single dollar of it within two hours."
+     },
+     {
+      "end": 258.212,
+      "start": 254.038,
+      "text": "That's the craziest thing I have ever seen in my life."
+     }
+    ],
+    "weights": {
+     "audio": 21.1,
+     "context": 5.3,
+     "emotion": 15.8,
+     "hook": 21.1,
+     "story": 15.8,
+     "value": 0.0,
+     "visual": 21.1
+    }
+   },
+   "i0": 51,
+   "i1": 55,
+   "reasons": [
+    "Big audio moment around 9s (gunfire, explosion or impact)",
+    "Streamer reacts (shouting, laughing or a reaction phrase)",
+    "Fast on-screen action",
+    "Kill feed / HUD event in the corner",
+    "Builds up to a clear payoff"
+   ],
+   "scores": {
+    "audio": 100.0,
+    "context": 88.0,
+    "emotion": 100.0,
+    "hook": 12.9,
+    "story": 100.0,
+    "value": 0,
+    "visual": 89.9
+   },
+   "start": 242.773,
+   "text": "fifty thousand dollars once. He laughed so hard, haha, he nearly fell off the chair. Then he lost every single dollar of it within two hours. That's the craziest thing I have ever seen in my life.",
+   "total": 92.1,
+   "w0": 563,
+   "w1": 600,
+   "weak": [
+    "Slow first 3 seconds; consider trimming the start"
+   ]
+  },
+  {
+   "end": 145.721,
+   "extras": {
+    "sentences": [
+     {
+      "end": 132.404,
+      "start": 127.462,
+      "text": "You should try it because it will shock you how much you waste."
+     },
+     {
+      "end": 137.519,
+      "start": 132.962,
+      "text": "And that's why I tell everyone to start with tracking, not budgeting."
+     },
+     {
+      "end": 141.096,
+      "start": 138.077,
+      "text": "Why do casinos always win in the end?"
+     },
+     {
+      "end": 145.442,
+      "start": 141.654,
+      "text": "The house edge is small but it never goes away."
+     }
+    ]
+   },
+   "i0": 27,
+   "i1": 31,
+   "reasons": [
+    "Ends on a complete sentence",
+    "Has a clear payoff/conclusion",
+    "Actionable advice or clear explanation"
+   ],
+   "scores": {
+    "audio": 85.0,
+    "context": 98.4,
+    "emotion": 56.6,
+    "hook": 49.0,
+    "story": 15.0,
+    "value": 100.0,
+    "visual": 72.0
+   },
+   "start": 127.312,
+   "text": "You should try it because it will shock you how much you waste. And that's why I tell everyone to start with tracking, not budgeting. Why do casinos always win in the end? The house edge is small but it never goes away.",
+   "total": 68.4,
+   "w0": 295,
+   "w1": 338,
+   "weak": []
+  },
+  {
+   "end": 20.298,
+   "extras": {
+    "sentences": [
+     {
+      "end": 3.904,
+      "start": 0.5,
+      "text": "Here's the secret nobody tells you about saving money."
+     },
+     {
+      "end": 8.635,
+      "start": 4.462,
+      "text": "Most people think they need a bigger salary to get rich."
+     },
+     {
+      "end": 14.135,
+      "start": 9.192,
+      "text": "But the truth is your daily habits matter far more than your income."
+     },
+     {
+      "end": 20.019,
+      "start": 14.692,
+      "text": "I remember when I was twenty two and I had nothing in the bank."
+     }
+    ]
+   },
+   "i0": 0,
+   "i1": 4,
+   "reasons": [
+    "Opening uses a strong hook phrase",
+    "Ends on a complete sentence",
+    "Emotionally charged language",
+    "Takes a strong/controversial stance",
+    "Personal story"
+   ],
+   "scores": {
+    "audio": 85.0,
+    "context": 87.0,
+    "emotion": 66.3,
+    "hook": 69.0,
+    "story": 63.0,
+    "value": 38.4,
+    "visual": 72.0
+   },
+   "start": 0.35,
+   "text": "Here's the secret nobody tells you about saving money. Most people think they need a bigger salary to get rich. But the truth is your daily habits matter far more than your income. I remember when I was twenty two and I had nothing in the bank.",
+   "total": 68.1,
+   "w0": 0,
+   "w1": 47,
+   "weak": []
+  },
+  {
+   "end": 102.375,
+   "extras": {
+    "sentences": [
+     {
+      "end": 89.058,
+      "start": 86.038,
+      "text": "No way, we survived with one percent health."
+     },
+     {
+      "end": 93.404,
+      "start": 89.615,
+      "text": "That was the best mission of the whole week honestly."
+     },
+     {
+      "end": 97.365,
+      "start": 93.962,
+      "text": "Here's the secret nobody tells you about saving money."
+     },
+     {
+      "end": 102.096,
+      "start": 97.923,
+      "text": "Most people think they need a bigger salary to get rich."
+     }
+    ]
+   },
+   "i0": 18,
+   "i1": 22,
+   "reasons": [
+    "Opening includes a concrete number",
+    "Ends on a complete sentence",
+    "Emotionally charged language",
+    "Takes a strong/controversial stance",
+    "Actionable advice or clear explanation"
+   ],
+   "scores": {
+    "audio": 85.0,
+    "context": 85.6,
+    "emotion": 76.6,
+    "hook": 54.6,
+    "story": 15.0,
+    "value": 81.6,
+    "visual": 72.0
+   },
+   "start": 85.888,
+   "text": "No way, we survived with one percent health. That was the best mission of the whole week honestly. Here's the secret nobody tells you about saving money. Most people think they need a bigger salary to get rich.",
+   "total": 67.5,
+   "w0": 199,
+   "w1": 237,
+   "weak": []
+  },
+  {
+   "end": 231.26,
+   "extras": {
+    "sentences": [
+     {
+      "end": 206.942,
+      "start": 201.615,
+      "text": "I remember when I was twenty two and I had nothing in the bank."
+     },
+     {
+      "end": 211.288,
+      "start": 207.5,
+      "text": "I was spending eight dollars on coffee every single day."
+     },
+     {
+      "end": 215.635,
+      "start": 211.846,
+      "text": "That adds up to almost three thousand dollars a year."
+     },
+     {
+      "end": 220.365,
+      "start": 216.192,
+      "text": "So I decided to track every single purchase for one month."
+     },
+     {
+      "end": 225.865,
+      "start": 220.923,
+      "text": "You should try it because it will shock you how much you waste."
+     },
+     {
+      "end": 230.981,
+      "start": 226.423,
+      "text": "And that's why I tell everyone to start with tracking, not budgeting."
+     }
+    ]
+   },
+   "i0": 43,
+   "i1": 49,
+   "reasons": [
+    "Ends on a complete sentence",
+    "Has a clear payoff/conclusion",
+    "Actionable advice or clear explanation",
+    "Story with setup and resolution"
+   ],
+   "scores": {
+    "audio": 85.0,
+    "context": 97.1,
+    "emotion": 38.9,
+    "hook": 43.0,
+    "story": 100.0,
+    "value": 66.9,
+    "visual": 72.0
+   },
+   "start": 201.465,
+   "text": "I remember when I was twenty two and I had nothing in the bank. I was spending eight dollars on coffee every single day. That adds up to almost three thousand dollars a year. So I decided to track every single purchase for one month. You should try it because it will shock you how much you waste. And that's why I tell everyone to start with tracking, not budgeting.",
+   "total": 67.5,
+   "w0": 467,
+   "w1": 537,
+   "weak": []
+  }
+ ]
+}

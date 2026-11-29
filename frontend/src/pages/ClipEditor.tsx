@@ -11,6 +11,7 @@ import { clipOrder, useHotkeys, usePoll } from "../hooks";
 import { CheckList, CopyButton, PLATFORM_LABEL, SafeZoneOverlay, Verdict, ZoneLegend, useSafeZones } from "../components/campaign";
 import type { AspectRatio, Campaign, CaptionStyle, Clip, ClipWords, Compliance, EndTextSpec, Layout, Platform, Polish, PostedMap, TextLayout, SfxCue, SfxType, Word } from "../types";
 import { ScoreBreakdown } from "./ProjectView";
+import { ClipPickPanel } from "../components/picking";
 
 /** R3: 5 tabs instead of 9; each groups the old panels as sections. */
 type Tab = "trim" | "text" | "look" | "sound" | "post" | "montage";
@@ -437,6 +438,7 @@ function ClipEditorInner({ id }: { id: string }) {
             )}
           </div>
           {showZones && <ZoneLegend />}
+          <ClipPickPanel clip={clip} onChanged={(c) => (clipQ.setData(c), setDraft(draftFrom(c)))} />
           {clip.render_status === "stale" && <Alert kind="warn">The video doesn't include your latest edits yet. Re-render to update it.</Alert>}
           {clip.render_status === "failed" && <Alert kind="danger" title="Render failed">{clip.render_error}</Alert>}
           {clip.analysis.layout_used && (
