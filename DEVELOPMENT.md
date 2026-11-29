@@ -72,9 +72,9 @@ Branch `clip-picking-funnel`, not committed. `picker` defaults to `rules`, so th
 - Phase 4: optional signals (text recognition, sound events, frame embeddings, chat).
 - Phase 5: trained ranker, taste proposer, view-weighted labels, fewer cards when earned. The weight blend and cap exist in `ranker.weights()`.
 
-## Video logos (merged from mp1711) + two additions (2026-11-28)
+## Video logos + two additions (2026-11-28)
 
-- Merged branch `video-logo-campaigns` by mp1711:
+- Merged branch `video-logo-campaigns`:
     - Video logos (MP4/MOV/M4V/WebM), transparent or green screen (auto-detected and removed).
     - The visible part of the logo is cropped, and it can be placed and resized like image logos (new Size slider).
     - Logo videos loop without sound.
