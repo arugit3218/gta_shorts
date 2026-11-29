@@ -47,9 +47,9 @@ def test_open_video_takes_the_lease(dclient, dctx):  # noqa: F811
         assert part in text, part
     assert re.search(r"^C\d+ \d+:\d\d-\d+:\d\d \d+s", text, re.M)
     row = dctx.db.one("SELECT pick_state, lease_session, lease_until FROM projects WHERE id = 'p_test'")
-    assert row["pick_state"] == "judging" and row["lease_session"] == "chat1" and row["lease_until"] > time.time() + 1700
+    assert row["pick_state"] == "judging" and row["lease_session"].startswith("chat1#") and row["lease_until"] > time.time() + 1700
     other = call(dclient, "open_video", {"video": "p_test"}, session="chat2")
-    assert "Leased by another chat" in other["text"]
+    assert "Held by another chat" in other["text"]
     assert call(dclient, "list_work", session="chat2")["data"]["videos"] == []
 
 
@@ -199,7 +199,7 @@ def test_picks_windows_search_and_edit(dclient, dctx):  # noqa: F811
     again = call(dclient, "save_verdicts", {"video": "p_test", "picks": [{"s0": k, "s1": k + 4, "title": "The chase"}]})
     assert dctx.db.one("SELECT COUNT(*) AS n FROM clips WHERE project_id = 'p_test'")["n"] == 1
     clip = dctx.db.one("SELECT * FROM clips WHERE project_id = 'p_test'")
-    e = call(dclient, "edit_clip", {"clip": clip["id"], "change": {"start": "-1", "title": "New name"}})
+    e = call(dclient, "edit_clip", {"clip": clip["id"], "video": "p_test", "change": {"start": "-1", "title": "New name"}})
     after = dctx.db.one("SELECT * FROM clips WHERE id = ?", (clip["id"],))
     assert after["start"] < clip["start"] and after["title"] == "New name"
     assert "Error" in call(dclient, "save_verdicts", {"video": "p_test", "picks": [{"s0": 99999, "s1": 100000}]})["text"] or True

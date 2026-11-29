@@ -109,8 +109,8 @@ export function SkippedDrawer({ projectId, onRestored }: { projectId: string; on
   return (
     <section className="card">
       <button className="card-head" style={{ width: "100%", background: "none", border: 0, cursor: "pointer", textAlign: "left" }} onClick={() => setOpen(!open)} aria-expanded={open}>
-        <h2>Claude skipped ({items.length})</h2>
-        <span className="small muted">{open ? "Hide" : "Show the moments Claude dropped"}</span>
+        <h2>{items.some((s) => s.note) ? "Skipped moments" : "Claude skipped"} ({items.length})</h2>
+        <span className="small muted">{open ? "Hide" : "Show the moments that didn't become clips"}</span>
       </button>
       {open && (
         <div className="card-body stack sm">
@@ -119,7 +119,7 @@ export function SkippedDrawer({ projectId, onRestored }: { projectId: string; on
               <span className="mono small">
                 {fmtTime(s.t0)}–{fmtTime(s.t1)}
               </span>
-              <span className="badge">{s.code || "not chosen"}</span>
+              <span className="badge">{s.note || s.code || "not chosen"}</span>
               <span className="small muted" style={{ flex: 1, minWidth: 200 }}>
                 {s.snippet}
               </span>

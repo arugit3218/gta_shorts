@@ -11,6 +11,7 @@ Cuts never split a word. Too long: leading sentences go first; the payoff is nev
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -40,6 +41,10 @@ class BoundaryContext:
     norm: dict[str, np.ndarray] = field(default_factory=dict)
     lead_extra: int = 0  # feedback "needs_context": one more lead-in sentence by default
     settings: object | None = None
+    spans: list[tuple[float, float]] = field(init=False, repr=False)  # word (start, end), sorted
+
+    def __post_init__(self) -> None:
+        self.spans = sorted((w.s, w.e) for w in self.words)
 
 
 @dataclass
@@ -155,7 +160,9 @@ def _near_cut(bc: BoundaryContext, t: float) -> bool:
 
 def _gap_at(bc: BoundaryContext, t: float) -> bool:
     """At least 0.25 s with no speech around the cut."""
-    return not any(w.s < t + 0.125 and w.e > t - 0.125 for w in bc.words if abs(w.s - t) < 5)
+    # only words starting in (t - 5, t + 0.125) can count; found by bisection, as this runs for every option pair
+    near = bc.spans[bisect_left(bc.spans, (t - 5.01,)) : bisect_left(bc.spans, (t + 0.125,))]
+    return not any(e > t - 0.125 for s, e in near if abs(s - t) < 5)
 
 
 def _payoff_time(m: Moment, bc: BoundaryContext, last_peak: float | None) -> float | None:

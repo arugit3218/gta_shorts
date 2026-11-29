@@ -552,7 +552,7 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
                 log.warning("Signal index failed (%s); rules picking is unaffected", e)
                 prog.done("index", "Skipped (error); rules picking is unaffected")
         if picker == "claude":
-            return _wait_for_claude(ctx, db, project, job, transcript, curves, prog, settings)
+            return _wait_for_claude(ctx, db, project, job, transcript, curves, prog, settings, cancel)
         excite = act.excitement(curves, transcript, aw, duration=duration) if curves.n() else None
         weights = settings.weights.normalised()
         height = project.get("height") or 1080
@@ -665,10 +665,6 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
             prog.update("metadata", (rank - rank0) / max(1, len(candidates)))
             clip_ids.append(insert_clip(ctx, project, c, rank, m, opts, weights, total=total, reasons=reasons, origin="quick" if quick else "auto", llm=bool(ai), category=(ai or {}).get("category")))
         prog.done("metadata", llm_note or ("Local AI + extractive" if use_llm else "Extractive (from the speaker's own words)"))
-        if settings.shadow_candidates and not quick:  # record every moment for learning; never changes the clips
-            from ..picking.funnel import shadow
-
-            shadow(ctx, db.one("SELECT * FROM projects WHERE id = ?", (project["id"],)), transcript, curves, clip_ids)
 
         # 8. Captions: word tracks are burned in during render ------------------------
         prog.start("captions")
@@ -721,6 +717,11 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
             prog.skip("render", "Auto-render off — render clips from the gallery")
 
         db.update("projects", project["id"], {"status": "ready", "error": None})
+        if settings.shadow_candidates and not quick:  # record every moment for learning; never changes the clips
+            from ..picking.funnel import shadow
+
+            # last, so the clips are rendered and shown before this extra work
+            shadow(ctx, db.one("SELECT * FROM projects WHERE id = ?", (project["id"],)), transcript, curves, clip_ids)
     except Exception as e:
         prog.fail(str(e))
         raise
@@ -729,13 +730,35 @@ def run_process(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
             shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _wait_for_claude(ctx: AppContext, db, project: dict, job: dict, transcript: Transcript, curves, prog: Progress, settings: UserSettings) -> None:
+def _preview_for_claude(ctx: AppContext, project: dict, prog: Progress, settings: UserSettings, cancel: CancelToken) -> None:
+    """Link videos often have only their audio on disk. Fetch the small preview (the one motion analysis
+    uses) so Claude can look at frames. Best effort: picking works from the transcript without it."""
+    if project["source_type"] != "url" or not project.get("source_url"):
+        return
+    if project.get("source_path") and Path(project["source_path"]).exists():
+        return
+    pdir = ctx.paths.project_dir(project["id"])
+    proxy = pdir / "proxy.mp4"
+    if proxy.exists():
+        return
+    try:
+        ensure_space(pdir, int((project.get("duration") or 3600) * 0.015 * MB) + 20 * MB, int(settings.min_free_gb * GB), "the preview download")
+        prog.update("highlights", 0.5, "Downloading a small preview so Claude can see the video…")
+        dl.download_proxy(project["source_url"], proxy, cancel=cancel)
+    except Cancelled:
+        raise
+    except Exception as e:
+        log.warning("Preview download failed (%s); Claude will judge without frames", e)
+
+
+def _wait_for_claude(ctx: AppContext, db, project: dict, job: dict, transcript: Transcript, curves, prog: Progress, settings: UserSettings, cancel: CancelToken) -> None:
     """Claude picker: build the first bundle of cards, then stop with the video waiting for Claude Desktop.
     Old clips are replaced as in rules mode (posted ones always stay; approved and hand-made ones with keep_clips)."""
     from ..picking.funnel import prepare_for_claude
 
     prog.start("highlights", "Finding and ranking moments…")
     project = db.one("SELECT * FROM projects WHERE id = ?", (project["id"],))
+    _preview_for_claude(ctx, project, prog, settings, cancel)  # before the video is offered to Claude
     pick = prepare_for_claude(ctx, project, transcript, curves)
     prog.done("highlights", f"{len(pick.get('cards') or [])} cards ready for Claude")
     keep = bool((job.get("payload") or {}).get("keep_clips"))

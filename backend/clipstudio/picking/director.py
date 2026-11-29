@@ -3,8 +3,13 @@ leases, the card bundle, verdicts, feedback rounds and finalising. The connector
 here; the app stays the only writer. Every call is logged in ``tool_calls`` with token estimates.
 
 A chat leases a video for ``lease_minutes`` (renewed on every call). Kept cards become clips at once
-(status candidate, not rendered), so nothing is lost if the chat dies; renders start on ``done`` or when
-the lease runs out. Claude never sends times: it names cards, options, S-numbers or peak ids.
+(status candidate, not rendered), so nothing is lost if the chat dies; renders start on ``done``, when
+the lease runs out, or when the user releases it. Claude never sends times: it names cards, options,
+S-numbers or peak ids.
+
+A lease belongs to a chat, not to a connector: Claude Desktop runs one connector process for all its
+chats, so they share a session id. Each lease therefore has its own key, given to the chat that opened
+the video, and ``projects.lease_session`` holds ``<session>#<key>``.
 """
 
 from __future__ import annotations
@@ -14,6 +19,7 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 import threading
 import time
 from collections import deque
@@ -40,6 +46,8 @@ CALL_RATE = 60  # calls a minute per session
 SESSION_SOFT_TOKENS = 60_000
 TITLE_MAX, HOOK_WORDS, WHY_WORDS = 70, 12, 20
 OPEN_STATES = ("waiting", "judging", "partly_picked")
+# Taking, renewing and ending a lease are serialised: tool calls, the app's buttons and the timer all do it.
+_LEASE_LOCK = threading.RLock()
 
 
 class DirectorError(Exception):
@@ -103,26 +111,39 @@ def finalize(ctx, project: dict, *, state: str = "picked", worker=None, session:
                 jobs.append(_enqueue_render(ctx, project["id"], r["id"], worker))
     ctx.db.update("projects", project["id"], {"pick_state": state, "lease_session": None, "lease_until": None})
     if session:
-        ctx.db.execute("UPDATE director_sessions SET ended_at = ?, outcome = ? WHERE id = ?", (time.time(), state, session))
+        ctx.db.execute("UPDATE director_sessions SET ended_at = ?, outcome = ? WHERE id = ?", (time.time(), state, session.partition("#")[0]))
     out = res.as_dict() if res else {"accepted": [], "fixed": [], "needs_you": [], "rejected": []}
     return out | {"render": {"job": jobs[0] if jobs else None, "clips": len(jobs)}}
 
 
+def _end_lease(ctx, project: dict, worker=None) -> None:
+    """A chat stops holding a video. Clips it saved are checked and their renders queued (partly picked);
+    a chat that decided nothing leaves the video waiting."""
+    worked = ctx.db.one("SELECT 1 FROM judgments WHERE project_id = ? LIMIT 1", (project["id"],)) or ctx.db.one(
+        "SELECT 1 FROM clips WHERE project_id = ? AND json_extract(analysis, '$.origin') = 'claude' LIMIT 1", (project["id"],))
+    if worked:
+        finalize(ctx, project, state="partly_picked", worker=worker, session=project.get("lease_session"))
+    else:
+        ctx.db.update("projects", project["id"], {"pick_state": "waiting", "lease_session": None, "lease_until": None})
+
+
 def sweep_leases(ctx, worker=None) -> int:
-    """Expired leases: keep the clips already saved, queue their renders, leave the video partly picked."""
-    n = 0
-    for p in ctx.db.query("SELECT * FROM projects WHERE pick_state = 'judging' AND lease_until IS NOT NULL AND lease_until < ?", (time.time(),)):
-        finalize(ctx, p, state="partly_picked", worker=worker, session=p.get("lease_session"))
-        n += 1
-    return n
+    """End every lease that has run out."""
+    with _LEASE_LOCK:
+        rows = ctx.db.query("SELECT * FROM projects WHERE pick_state = 'judging' AND lease_until IS NOT NULL AND lease_until < ?", (time.time(),))
+        for p in rows:
+            _end_lease(ctx, p, worker)
+        return len(rows)
 
 
-def release(ctx, project: dict, reason: str = "") -> None:
-    has = ctx.db.one("SELECT COUNT(*) AS n FROM judgments WHERE project_id = ?", (project["id"],))
-    state = project.get("pick_state") or "none"
-    if state == "judging":
-        state = "partly_picked" if has and has["n"] else "waiting"
-    ctx.db.update("projects", project["id"], {"pick_state": state, "lease_session": None, "lease_until": None})
+def release(ctx, project: dict, worker=None) -> None:
+    """The user takes a video back from a chat: the same as its lease running out."""
+    with _LEASE_LOCK:
+        p = ctx.db.one("SELECT * FROM projects WHERE id = ?", (project["id"],))
+        if p.get("pick_state") == "judging":
+            _end_lease(ctx, p, worker)
+        else:
+            ctx.db.update("projects", p["id"], {"lease_session": None, "lease_until": None})
 
 
 def _secs(v) -> float:
@@ -160,6 +181,7 @@ class DirectorService:
         t0 = time.time()
         err = None
         reply: dict
+        self._grant: tuple[str, str, bool] | None = None  # (video, key, newly made) from _lease
         try:
             self._rate_check(session)
             problems = validate(tool, args)
@@ -174,6 +196,12 @@ class DirectorService:
             log.exception("Director tool %s failed", tool)
             err = f"{e.__class__.__name__}: {e}"
             reply = {"text": f"Error: something went wrong in ClipStudio ({e.__class__.__name__}). The app log has details.", "error": err}
+        if self._grant:  # told even when the call failed afterwards: the chat holds the lease either way
+            vid, key, new = self._grant
+            if new or tool == "open_video":
+                note = f'KEY {key}: send key="{key}" on every later call for video {vid} (edit_clip too). Other chats can\'t use the video without it.'
+                reply["text"] = f"{note}\n\n{reply['text']}" if tool == "open_video" else f"{reply['text']}\n\n{note}"
+                reply.setdefault("data", {}).update(video=vid, key=key)
         out_tokens = estimate_text(reply.get("text", "")) + sum(estimate_image(i["w"], i["h"]) for i in reply.get("images", []))
         total = self._log(session, tool, args, reply, out_tokens, int((time.time() - t0) * 1000), err)
         reply["tokens"] = {"call": out_tokens, "session": total}
@@ -212,42 +240,51 @@ class DirectorService:
             raise DirectorError(f"Unknown video {vid}. Use list_work to see the videos waiting for you.")
         return p
 
-    def _lease(self, p: dict, session: str) -> dict:
-        now = time.time()
-        if p.get("lease_session") and p["lease_session"] != session and (p.get("lease_until") or 0) > now:
-            until = time.strftime("%H:%M", time.localtime(p["lease_until"]))
-            raise DirectorError(f"Leased by another chat until {until}. Use list_work to take the next video.")
-        secs = self.ctx.settings.get().lease_minutes * 60
-        upd = {"lease_session": session, "lease_until": now + secs}
-        if p.get("pick_state") in ("waiting", "partly_picked"):
-            upd["pick_state"] = "judging"
-        self.ctx.db.update("projects", p["id"], upd)
-        return self.ctx.db.one("SELECT * FROM projects WHERE id = ?", (p["id"],))
+    def _lease(self, p: dict, session: str, key: str | None = None) -> dict:
+        """Take or renew the video's lease. While it runs, only the chat that sends its key gets through."""
+        with _LEASE_LOCK:
+            p = self._project(p["id"])
+            now = time.time()
+            holder = p.get("lease_session")
+            held = holder.rpartition("#")[2] if holder else None
+            if holder and (p.get("lease_until") or 0) > now and key != held:
+                until = time.strftime("%H:%M", time.localtime(p["lease_until"]))
+                raise DirectorError(f"Held by another chat until {until}. If this chat opened it, send the key open_video gave you. Otherwise take another video with list_work, or ask the user to press Release in ClipStudio.")
+            new = not key
+            key = key or secrets.token_hex(3)
+            upd = {"lease_session": f"{session}#{key}", "lease_until": now + self.ctx.settings.get().lease_minutes * 60}
+            if p.get("pick_state") in ("waiting", "partly_picked"):
+                upd["pick_state"] = "judging"
+            self.ctx.db.update("projects", p["id"], upd)
+            self._grant = (p["id"], key, new)
+            return self._project(p["id"])
 
-    def _held(self, vid: str, session: str) -> dict:
+    def _held(self, vid: str, session: str, key: str | None = None) -> dict:
         p = self._project(vid)
         if p.get("pick_state") not in OPEN_STATES:
             raise DirectorError(f"This video is {p.get('pick_state') or 'not set up for Claude'}; nothing to judge. Use list_work.")
-        return self._lease(p, session)
+        return self._lease(p, session, key)
 
     # ---- tools ------------------------------------------------------------------------------
     def t_list_work(self, args: dict, session: str) -> dict:
         now = time.time()
-        rows = []
+        rows, held = [], []
         for p in self.ctx.db.query("SELECT * FROM projects WHERE pick_state IN ('waiting','judging','partly_picked') ORDER BY created_at"):
-            if p.get("lease_session") and p["lease_session"] != session and (p.get("lease_until") or 0) > now:
+            if p.get("lease_session") and (p.get("lease_until") or 0) > now:
+                held.append(time.strftime("%H:%M", time.localtime(p["lease_until"])))
                 continue
             camp = self.ctx.db.one("SELECT name FROM campaigns WHERE id = ?", (p["campaign_id"],)) if p.get("campaign_id") else None
             rows.append({"video": p["id"], "campaign": camp["name"] if camp else None, "name": p["name"], "minutes": round((p.get("duration") or 0) / 60, 1),
                          "mode": p.get("pick_mode") or choose_mode(self.ctx, p), "state": p["pick_state"], "est_tokens": estimate_bundle_tokens(self.ctx, p)})
+        busy = f"\n{len(held)} more held by a chat (until {', '.join(held)}). If this chat holds one, carry on with its key." if held else ""
         if not rows:
-            return {"text": "No videos are waiting for you. Add one in ClipStudio (with “Who picks clips” set to Claude Desktop) or with add_video.", "data": {"videos": []}}
+            return {"text": "No videos are waiting for you. Add one in ClipStudio (with “Who picks clips” set to Claude Desktop) or with add_video." + busy, "data": {"videos": []}}
         lines = [f"{r['video']} | {tag(r['name'][:80])} | {r['campaign'] or 'no campaign'} | {r['minutes']} min | {r['mode']} | {r['state']} | ~{r['est_tokens']:,} tokens" for r in rows]
-        return {"text": "WAITING VIDEOS (video | name | campaign | length | mode | state | est. tokens)\n" + "\n".join(lines), "data": {"videos": rows}}
+        return {"text": "WAITING VIDEOS (video | name | campaign | length | mode | state | est. tokens)\n" + "\n".join(lines) + busy, "data": {"videos": rows}}
 
     def t_open_video(self, args: dict, session: str) -> dict:
         ctx = self.ctx
-        p = self._held(args["video"], session)
+        p = self._held(args["video"], session, args.get("key"))
         inp = load_inputs(ctx, p)
         mode = args.get("mode") or p.get("pick_mode") or choose_mode(ctx, p, inp)
         if mode != p.get("pick_mode"):
@@ -264,6 +301,7 @@ class DirectorService:
         if args.get("queries"):
             extra = self._more_cards(p, inp, {"queries": args["queries"]}, n=5, round=p.get("pick_round") or 0)
             cards += [m for m in extra if m not in cards]
+            meta = save_pick_meta(ctx, p["id"], {"cards": list(dict.fromkeys([*(meta.get("cards") or []), *(m.id for m in extra)]))})
         for m in cards:
             if m.shown_round is None:
                 m.shown_round = p.get("pick_round") or 0
@@ -320,7 +358,7 @@ class DirectorService:
         return "\n".join(lines)
 
     def t_get_window(self, args: dict, session: str) -> dict:
-        p = self._held(args["video"], session)
+        p = self._held(args["video"], session, args.get("key"))
         inp = load_inputs(self.ctx, p)
         st = inp.structure
         n = len(st.sentences)
@@ -355,7 +393,7 @@ class DirectorService:
         from ..analysis.lexicon import content_tokens
         from .proposers import bm25_windows
 
-        p = self._held(args["video"], session)
+        p = self._held(args["video"], session, args.get("key"))
         if args.get("in") == "frames":
             if not self.ctx.settings.get().index_embeddings:
                 return {"text": "Frame search isn't available: it needs the optional frame index (Settings → advanced). Search the transcript instead.", "data": {"video": p["id"], "hits": []}}
@@ -372,9 +410,9 @@ class DirectorService:
         return {"text": fence(f'SEARCH "{args["query"]}"', "\n".join(lines) or "no matches"), "data": {"video": p["id"], "hits": [k for _, k in hits]}}
 
     def t_get_frames(self, args: dict, session: str) -> dict:
-        from .frames import composite
+        from .frames import composite, source_for
 
-        p = self._held(args["video"], session)
+        p = self._held(args["video"], session, args.get("key"))
         inp = load_inputs(self.ctx, p)
         moments = {m.id: m for m in persist.load_moments(self.ctx.db, p["id"])}
         peaks = {pid: (t, lab) for pid, t, lab in peak_ids(inp.structure)}
@@ -399,6 +437,9 @@ class DirectorService:
             facts.append(f"{pid} {mmss(t)} {lab}")
         if not cols:
             raise DirectorError("Name up to 8 cards or peaks.")
+        if not any(source_for(self.ctx, p, t) for col in cols for t in col["times"]):
+            note = "No picture of this video is on disk, so there are no frames. Judge from the transcript (processing the video again in ClipStudio fetches a preview for link videos)."
+            return {"text": note + "\n" + "\n".join(facts), "data": {"video": p["id"]}}
         images = []
         t_end = time.time() + 9.0
         for i in range(0, len(cols), 4):
@@ -409,7 +450,7 @@ class DirectorService:
     # ---- verdicts -----------------------------------------------------------------------------
     def t_save_verdicts(self, args: dict, session: str) -> dict:
         ctx = self.ctx
-        p = self._held(args["video"], session)
+        p = self._held(args["video"], session, args.get("key"))
         inp = load_inputs(ctx, p)
         st = inp.structure
         bc = boundary_context(ctx, inp)
@@ -480,7 +521,8 @@ class DirectorService:
         params, adjustments = rest_of_job(codes, moments, ctx.db, p["id"], b, params)
         if far_tokens:  # a pick no card covered: look for moments like it elsewhere in the video
             params["queries"] = list(dict.fromkeys([*(params.get("queries") or []), *far_tokens]))[:12]
-        save_pick_meta(ctx, p["id"], {"params": params})
+        far = bool(far_tokens) or bool(meta.get("far_pending"))  # remembered until a round has used it
+        save_pick_meta(ctx, p["id"], {"params": params, "far_pending": far})
         kept = ctx.db.one("SELECT COUNT(*) AS n FROM clips WHERE project_id = ? AND json_extract(analysis, '$.origin') = 'claude'", (p["id"],))["n"]
         warnings = self._uncovered(p, inp)
         want = args.get("want_more") or {}
@@ -488,24 +530,37 @@ class DirectorService:
         reply: dict = {"accepted": accepted, "fixed": fixed, "needs_you": needs, "rejected": rejected, "round": rnd, "warnings": warnings}
         new_text = ""
         if not args.get("done"):
-            if rnd < max_rounds and (want or kept < inp.target or far_tokens or warnings):
-                if want or kept < inp.target or far_tokens or warnings:
-                    new = self._more_cards(p, inp, {**want, "queries": [*(want.get("queries") or []), *(params.get("queries") or [])]}, n=FEEDBACK_CARDS, round=rnd + 1, loosen=LOOSEN)
-                    ctx.db.update("projects", p["id"], {"pick_round": rnd + 1})
-                    ctx.db.execute("UPDATE director_sessions SET rounds = rounds + 1 WHERE id = ?", (session,))
-                    log_round(ctx.db, p["id"], rnd + 1, codes, adjustments, want, len(new))
-                    reply["round"] = rnd + 1
-                    if new:
-                        new_text = f"{len(new)} NEW CARDS (round {rnd + 1} of {max_rounds}; order shuffled)\n" + render_cards(display_order(new, p["id"], rnd + 1), st, inp.store, propose_context(ctx, inp).scorer)
-                    else:
-                        reply["warnings"].append("No new moments found. Send done=true to finish.")
-            elif want:
-                reply["warnings"].append(f"No more rounds ({max_rounds} at most). Judge what you have and send done=true.")
-                log_round(ctx.db, p["id"], rnd, codes, adjustments, want, 0)
+            judged = {r["cid"] for r in ctx.db.query("SELECT DISTINCT cid FROM judgments WHERE project_id = ?", (p["id"],))}
+            judged -= {r["id"] for r in rejected}  # a refused verdict has to be sent again
+            first = set(meta.get("cards") or [])  # what open_video shows: the first bundle and later rounds' cards
+            to_judge = [m.id for m in moments if (m.id in first or (m.shown_round or 0) > 0) and m.id not in judged and not (m.meta.get("excluded") or m.meta.get("dropped") or m.meta.get("clip_id"))]
+            if to_judge:
+                reply["to_judge"] = to_judge
+            # Asked for (want_more): a round now. Otherwise only once every shown card is judged and something is missing.
+            short = kept < inp.target or far or bool(warnings)
+            if rnd < max_rounds and (want or (short and not to_judge)):
+                new = self._more_cards(p, inp, {**want, "queries": [*(want.get("queries") or []), *(params.get("queries") or [])]}, n=FEEDBACK_CARDS, round=rnd + 1, loosen=LOOSEN)
+                ctx.db.update("projects", p["id"], {"pick_round": rnd + 1})
+                save_pick_meta(ctx, p["id"], {"far_pending": False})
+                ctx.db.execute("UPDATE director_sessions SET rounds = rounds + 1 WHERE id = ?", (session,))
+                log_round(ctx.db, p["id"], rnd + 1, codes, adjustments, want, len(new))
+                reply["round"] = rnd + 1
+                if new:
+                    new_text = f"{len(new)} NEW CARDS (round {rnd + 1} of {max_rounds}; order shuffled)\n" + render_cards(display_order(new, p["id"], rnd + 1), st, inp.store, propose_context(ctx, inp).scorer)
+                else:
+                    reply["warnings"].append("No new moments found. Send done=true to finish.")
+            else:
+                if want:
+                    reply["warnings"].append(f"No more rounds ({max_rounds} at most). Judge what you have and send done=true.")
+                if want or adjustments:  # every adjustment is logged, round or not
+                    log_round(ctx.db, p["id"], rnd, codes, adjustments, want, 0)
             reply["kept"] = kept
             reply["want"] = inp.target
         else:
-            fin = finalize(ctx, ctx.db.one("SELECT * FROM projects WHERE id = ?", (p["id"],)), worker=self.worker, session=session)
+            if adjustments:
+                log_round(ctx.db, p["id"], rnd, codes, adjustments, want, 0)
+            with _LEASE_LOCK:
+                fin = finalize(ctx, ctx.db.one("SELECT * FROM projects WHERE id = ?", (p["id"],)), worker=self.worker, session=session)
             reply["needs_you"] = fin["needs_you"]
             reply["fixed"] += fin["fixed"]
             reply["render"] = fin["render"]
@@ -672,12 +727,18 @@ class DirectorService:
         from .verify import verify
 
         ctx = self.ctx
-        clip = ctx.db.one("SELECT * FROM clips WHERE id = ? OR candidate_id = ? ORDER BY created_at DESC LIMIT 1", (args["clip"], args["clip"]))
-        if clip is None:
-            raise DirectorError(f"Unknown clip {args['clip']}")
+        ref, vid = args["clip"], args.get("video")
+        if re.fullmatch(r"C\d+", ref):  # card ids are numbered per video
+            if not vid:
+                raise DirectorError("Card ids repeat across videos: send video= with a card id, or use the clip id.")
+            clip = ctx.db.one("SELECT * FROM clips WHERE project_id = ? AND candidate_id = ? ORDER BY created_at DESC LIMIT 1", (vid, ref))
+        else:
+            clip = ctx.db.one("SELECT * FROM clips WHERE id = ?", (ref,))
+        if clip is None or (vid and clip["project_id"] != vid):
+            raise DirectorError(f"Unknown clip {ref}" + (f" in video {vid}" if vid else ""))
         p = self._project(clip["project_id"])
         if p.get("pick_state") in OPEN_STATES:
-            p = self._lease(p, session)
+            p = self._lease(p, session, args.get("key"))
         inp = load_inputs(ctx, p)
         bc = boundary_context(ctx, inp)
         st = inp.structure

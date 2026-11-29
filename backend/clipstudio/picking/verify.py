@@ -5,8 +5,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
+from ..campaigns.posting import posted_ids
 from ..campaigns.service import _duplicates, campaign_brief, compliance
+from . import persist
+from .learn import record_ctx
 from .proposers import overlap_frac
 
 GROUNDING_PAD = 5.0
@@ -62,6 +66,16 @@ def _label(clip: dict) -> str:
     return clip.get("candidate_id") or clip["id"]
 
 
+def _remove_duplicate(ctx, project: dict, clip: dict, why: str) -> None:
+    record_ctx(ctx, clip["id"], "deleted", before={"start": clip["start"], "end": clip["end"], "status": clip.get("status")}, after={"reason": why}, actor="system")
+    ctx.db.execute("DELETE FROM clips WHERE id = ?", (clip["id"],))
+    for path in (clip.get("render_path"), clip.get("thumb_path")):
+        if path:
+            Path(path).unlink(missing_ok=True)
+    if clip.get("candidate_id"):
+        persist.drop_clip(ctx.db, project["id"], clip["candidate_id"], clip["id"], why)
+
+
 def verify(ctx, project: dict, clips: list[dict], *, transcript=None, dur_range: tuple[float, float] | None = None) -> VerifyResult:
     """Check clips (dict rows). Writes ``analysis.needs_you`` / ``analysis.fixed`` on each clip."""
     from ..jobs.pipeline import load_transcript
@@ -73,17 +87,22 @@ def verify(ctx, project: dict, clips: list[dict], *, transcript=None, dur_range:
     lo = brief.min_duration if brief and brief.min_duration else (dur_range[0] if dur_range else None)
     hi = brief.max_duration if brief and brief.max_duration else (dur_range[1] if dur_range else None)
     kept = sorted(clips, key=lambda c: (c.get("rank") or 0))
-    dropped: set[str] = set()
+    posted = posted_ids(ctx.db)
+    dropped: dict[str, str] = {}  # clip id → why
     for i, c in enumerate(kept):  # duplicates inside this project: keep the higher-ranked
         if c["id"] in dropped:
             continue
         for d in kept[i + 1 :]:
+            if d["id"] in posted or d.get("status") == "approved":  # the user's own decision stands
+                continue
             if d["id"] not in dropped and overlap_frac(c["start"], c["end"], d["start"], d["end"]) > DUPLICATE_IN_PROJECT:
-                dropped.add(d["id"])
-                res.fixed.append({"id": _label(d), "what": f"dropped: overlaps {_label(c)}, which ranks higher"})
+                dropped[d["id"]] = f"overlaps {_label(c)}, which ranks higher"
+                res.fixed.append({"id": _label(d), "what": f"dropped: {dropped[d['id']]}"})
+    for c in kept:  # remove duplicates once every one is known, so a candidate can fall back to a surviving clip
+        if c["id"] in dropped:
+            _remove_duplicate(ctx, project, c, dropped[c["id"]])
     for c in kept:
         if c["id"] in dropped:
-            ctx.db.execute("DELETE FROM clips WHERE id = ?", (c["id"],))
             continue
         problems: list[tuple[str, str | None]] = []
         fixes: list[str] = []

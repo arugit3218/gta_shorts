@@ -22,6 +22,7 @@ from . import pipeline
 log = logging.getLogger(__name__)
 
 HANDLERS: dict[str, Callable] = {"process": pipeline.run_process, "render": pipeline.run_render}
+LEASE_CHECK_SECONDS = 30.0
 
 
 class Worker:
@@ -38,6 +39,7 @@ class Worker:
         self.recover()
         self._thread = threading.Thread(target=self._loop, name="clipstudio-worker", daemon=True)
         self._thread.start()
+        threading.Thread(target=self._watch_leases, name="clipstudio-leases", daemon=True).start()
 
     def stop(self, timeout: float = 10.0) -> None:
         """Graceful shutdown: cancel the running job (it'll be re-queued on next start)."""
@@ -60,6 +62,16 @@ class Worker:
         if n:
             log.info("Recovered %d interrupted job(s)", n)
         return n
+
+    def _watch_leases(self) -> None:
+        """End Claude chats' expired leases on a timer (its own thread: a long job must not delay it)."""
+        from ..picking.director import sweep_leases
+
+        while not self._stop.wait(LEASE_CHECK_SECONDS):
+            try:
+                sweep_leases(self.ctx, self)
+            except Exception:
+                log.exception("Lease check failed")
 
     # ---- queue API ----------------------------------------------------------------------
     def enqueue(self, project_id: str, kind: str, payload: dict | None = None) -> str:

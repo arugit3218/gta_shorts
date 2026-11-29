@@ -66,7 +66,18 @@ def dclient(dctx):
         yield c
 
 
-def call(client, tool, args=None, session="chat1"):
-    r = client.post(f"/api/director/{tool}", json=args or {}, headers={"X-ClipStudio-Token": client.token, "X-Session": session})
+def call(client, tool, args=None, session="chat1", chat=None):
+    """One tool call as a chat would make it: it remembers the key it was given for each video and sends it
+    back. ``chat`` names the conversation (default: the session id); two chats can share one session."""
+    args = dict(args or {})
+    keys = client.__dict__.setdefault("keys", {})
+    me = chat or session
+    if "key" not in args and (me, args.get("video")) in keys and tool not in ("list_work", "get_status", "add_video"):
+        args["key"] = keys[(me, args["video"])]
+    r = client.post(f"/api/director/{tool}", json=args, headers={"X-ClipStudio-Token": client.token, "X-Session": session})
     assert r.status_code == 200, r.text
-    return r.json()
+    out = r.json()
+    data = out.get("data") or {}
+    if data.get("key"):
+        keys[(me, data["video"])] = data["key"]
+    return out

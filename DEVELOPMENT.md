@@ -1,5 +1,20 @@
 # Development log
 
+## Review fixes for the clip-selection funnel (2026-11-29)
+
+1. **Dependencies.** The pins (`mcp==1.30.0`, `httpx==0.28.1`, `anthropic==2.14.0`) exist on PyPI and `uv.lock` is regenerated (additions only; no existing version moved). `anthropic` moved to an `eval` group, so `uv sync` (and `start.sh`) no longer installs it: `uv run --group eval python -m clipstudio.picking.eval_agent ...`.
+2. **`edit_clip` with a card id** needs `video=`; card ids are numbered per video.
+3. **Leases belong to a chat.** Claude Desktop shares one connector process (one session id) between chats, so `open_video` now issues a key that every later call for that video must send (`projects.lease_session` = `<session>#<key>`). `list_work` hides held videos. A chat that loses its key waits for the lease to run out, or the user presses Release.
+4. **Learning.** Deletes made by the app (`actor = "system"`: re-processing, duplicate removal, montage re-make) no longer count as rejections. Deleting a whole project and "replace" with pasted AI picks are the user's own actions and count as rejections (owner's decision); clips already approved or posted stay approved.
+5. **Frames.** In Claude mode a link video with only audio on disk gets the small preview download (about 20-40 MB an hour) during processing. Videos processed earlier need processing again. With no picture at all, `get_frames` says so instead of sending blank grids.
+6. **Duplicates.** `verify` records a `deleted` event, removes the render files and lists the moment under skipped moments (it can be brought back). Approved and posted clips are no longer dropped as duplicates.
+7. **Feedback rounds** start on `want_more`, or automatically only once every shown card is judged; the reply lists `to_judge`. Adjustments are logged even when no round starts.
+8. **Leases and renders.** `GET /pick` is read-only. A worker timer (every 30 s) ends expired leases; Release and "Use rules instead" check the saved clips and queue their renders.
+9. **Shadow logging** runs after the renders, and is skipped when the transcript, signal files, settings and campaign are unchanged. The pause search in `boundaries.py` uses bisection (same answers as before on 85,590 random probes). Synthetic video: 60 min 6.0 s → 4.8 s first time; 180 min 21.7 s → 17.2 s; unchanged re-process under 0.1 s. Peak traced memory was about 20 MB for 180 min. A first run still costs this time.
+
+Verified: 205 passed, 1 skipped (real speech model), 1 failed (the pre-existing `test_action` one) in an environment installed from the new lock file; the connector ran end to end with a real MCP client against a synthetic project; the UI type-checks and builds.
+Not verified: Claude Desktop itself, a real preview download, real footage.
+
 ## Clip-selection funnel, phases 0–3 (2026-11-29)
 
 Built from "ClipStudio: Clip Selection Architecture and Build Specification" on top of main @ 6e8bd72.

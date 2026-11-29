@@ -23,8 +23,10 @@ dependencies = [
 ]
 
 [dependency-groups]
-# anthropic: only for picking/eval_agent.py (judge runs through the API, never in the app)
-dev = ["pytest>=8", "anthropic==2.14.0"]
+dev = ["pytest>=8"]
+# Only for picking/eval_agent.py (runs the judge through the paid API; the app never does). `uv sync`
+# installs the dev group by default but not this one: use `uv run --group eval ...`.
+eval = ["anthropic==2.14.0"]
 
 [build-system]
 requires = ["hatchling"]

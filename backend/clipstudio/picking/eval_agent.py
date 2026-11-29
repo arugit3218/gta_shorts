@@ -1,7 +1,7 @@
 """Development only: run the Claude judge through the Anthropic API instead of Claude Desktop, so the
 switch-off tests on the labelled test set can be repeated (spec task 3.7). Never used by the app.
 
-    ANTHROPIC_API_KEY=... python -m clipstudio.picking.eval_agent <video id> [--home DATA_DIR] [--max-turns 30]
+    ANTHROPIC_API_KEY=... uv run --group eval python -m clipstudio.picking.eval_agent <video id> [--home DATA_DIR] [--max-turns 30]
 
 It drives ``DirectorService.call`` in a manual tool-use loop with the same tool registry and
 instructions the connector serves, then prints the measured tokens. Each run costs real money.

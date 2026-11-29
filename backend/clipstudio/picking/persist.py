@@ -78,6 +78,21 @@ def link_clip(db: Database, project_id: str, cid: str, clip_id: str) -> None:
     db.execute("UPDATE candidates SET clip_id = ? WHERE project_id = ? AND cid = ?", (clip_id, project_id, cid))
 
 
+def drop_clip(db: Database, project_id: str, cid: str, clip_id: str, why: str) -> None:
+    """The app removed a candidate's clip. Point the candidate at another clip of its own if it has one;
+    otherwise remember why, so the moment is listed with the skipped ones."""
+    other = db.one("SELECT id FROM clips WHERE project_id = ? AND candidate_id = ? AND id != ? ORDER BY rank LIMIT 1", (project_id, cid, clip_id))
+    m = next((x for x in load_moments(db, project_id) if x.id == cid), None)
+    if m is None:
+        return
+    if other:
+        link_clip(db, project_id, cid, other["id"])
+        return
+    m.meta["app_dropped"] = why
+    update_moment(db, project_id, m)
+    db.execute("UPDATE candidates SET clip_id = NULL WHERE project_id = ? AND cid = ?", (project_id, cid))
+
+
 def clear(db: Database, project_id: str) -> None:
     """Forget a project's candidates (the transcript changed). Numbering continues from the old maximum."""
     n = (db.one("SELECT MAX(n) AS n FROM candidates WHERE project_id = ?", (project_id,)) or {}).get("n") or 0
