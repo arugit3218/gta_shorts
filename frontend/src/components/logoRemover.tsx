@@ -39,11 +39,13 @@ export function BoxCanvas({ boxes, onChange, drawing }: { boxes: EraseBox[]; onC
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
       setDraft(null);
       if (made && made.w > MIN && made.h > MIN && boxes.length < MAX_BOXES) onChange([...boxes, made]);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   };
   return (
     <div ref={ref} onPointerDown={down} className={`erase-canvas ${drawing ? "drawing" : ""}`}>
@@ -75,10 +77,16 @@ export function BoxList({ boxes, onChange, now }: { boxes: EraseBox[]; onChange:
           </div>
           {now && (
             <>
-              <button type="button" className="btn ghost sm" onClick={() => upd(i, { t0: Math.round(now() * 10) / 10 })} title="Remove it only from the current moment on">
+              <button type="button" className="btn ghost sm" onClick={() => {
+                  const t = Math.round(now() * 10) / 10;
+                  upd(i, b.t1 != null && t > b.t1 ? { t0: t, t1: null } : { t0: t });
+                }} title="Remove it only from the current moment on">
                 {b.t0 == null ? "From here" : `From ${fmtAt(b.t0)}`}
               </button>
-              <button type="button" className="btn ghost sm" onClick={() => upd(i, { t1: Math.round(now() * 10) / 10 })} title="Remove it only up to the current moment">
+              <button type="button" className="btn ghost sm" onClick={() => {
+                  const t = Math.round(now() * 10) / 10;
+                  upd(i, b.t0 != null && t < b.t0 ? { t0: null, t1: t } : { t1: t });
+                }} title="Remove it only up to the current moment">
                 {b.t1 == null ? "Until here" : `Until ${fmtAt(b.t1)}`}
               </button>
               {(b.t0 != null || b.t1 != null) && (

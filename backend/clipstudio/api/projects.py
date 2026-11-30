@@ -383,6 +383,10 @@ def _drop_owned_files(c: AppContext, p: dict) -> int:
 @router.delete("/projects/{project_id}")
 def delete_project(project_id: str, delete_exports: bool = False, delete_source: bool = False, delete_footage: bool = False, c: AppContext = Depends(ctx), w: Worker = Depends(worker)):
     p = get_project(c, project_id)
+    for j in c.db.query("SELECT id FROM jobs WHERE project_id = ? AND status IN ('queued','running')", (project_id,)):
+        w.cancel(j["id"])
+    if w.current_job_id() and c.db.one("SELECT 1 FROM jobs WHERE id = ? AND project_id = ?", (w.current_job_id(), project_id)):
+        raise InvalidInput("Project is still processing; cancel it and try again in a moment.")
     footage_freed, footage_deleted = 0, 0
     if delete_footage and p["source_type"] == "montage":
         # source videos that were never processed and that no other montage uses
@@ -398,10 +402,6 @@ def delete_project(project_id: str, delete_exports: bool = False, delete_source:
                 footage_freed += _drop_owned_files(c, sp)
             c.db.execute("DELETE FROM projects WHERE id = ?", (sid,))
             footage_deleted += 1
-    for j in c.db.query("SELECT id FROM jobs WHERE project_id = ? AND status IN ('queued','running')", (project_id,)):
-        w.cancel(j["id"])
-    if w.current_job_id() and c.db.one("SELECT 1 FROM jobs WHERE id = ? AND project_id = ?", (w.current_job_id(), project_id)):
-        raise InvalidInput("Project is still processing; cancel it and try again in a moment.")
     pdir = c.paths.project_dir(project_id)
     freed = 0
     if delete_exports:
@@ -416,7 +416,7 @@ def delete_project(project_id: str, delete_exports: bool = False, delete_source:
     if delete_source and p["source_owned"]:
         freed += _drop_owned_files(c, p)
     for cl in c.db.query("SELECT id, start, \"end\", status FROM clips WHERE project_id = ?", (project_id,)):
-        record_ctx(c, cl["id"], "deleted", before={"start": cl["start"], "end": cl["end"], "status": cl["status"]})
+        record_ctx(c, cl["id"], "deleted", before={"start": cl["start"], "end": cl["end"], "status": cl["status"]}, actor="system")
     c.db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
     kept = None if delete_exports else str(pdir / "clips")
     return {"deleted": True, "freed_mb": round((freed + footage_freed) / MB), "exports_kept_at": kept, "footage_deleted": footage_deleted}
@@ -645,12 +645,14 @@ def bulk_edit_clips(project_id: str, body: BulkClipEdit, c: AppContext = Depends
     # sent fields only: "y": null is a real change (back to automatic placement)
     restyle = {k: v for k, v in body.design_patch.model_dump(exclude_unset=True).items() if v is not None or k == "y"} if body.design_patch else {}
     brief = campaign_brief(c, project)[1] if restyle else None
+    plans: list[tuple[dict, dict]] = []  # (clip, update): everything is worked out and checked before anything is written
+    trash: list[Path] = []  # replaced uploaded music, deleted only after the save
     for cl in rows:
         edit = (cl["edit"] or {}) | patch
         if recipe:
             edit = apply_to_edit(recipe, edit, campaign=bool(project.get("campaign_id")))
         if body.edit is not None:
-            edit = merge_edit(edit, body.edit, stack_captions=True)
+            edit = merge_edit(edit, body.edit, stack_captions=True, trash=trash)
         if body.caption_position is not None or body.caption_position_auto:
             cs = dict(edit.get("caption_style") or {})
             if body.caption_position_auto:
@@ -685,10 +687,16 @@ def bulk_edit_clips(project_id: str, body: BulkClipEdit, c: AppContext = Depends
         upd = {"edit": edit}
         if cl["render_status"] in ("done", "failed"):
             upd["render_status"] = "stale"
-        c.db.update("clips", cl["id"], upd)
+        plans.append((cl, upd))
+    with c.db.tx():  # all clips or none
+        for cl, upd in plans:
+            c.db.update("clips", cl["id"], upd)
+    for f in trash:
+        f.unlink(missing_ok=True)
+    for cl, _ in plans:
         if body.render:
             w.enqueue(project_id, "render", {"clip_id": cl["id"]})
-        n += 1
+    n = len(plans)
     return {"updated": n, "rendering": n if body.render else 0}
 
 

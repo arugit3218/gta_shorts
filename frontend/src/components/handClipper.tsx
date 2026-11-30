@@ -34,6 +34,8 @@ export function HandClipper({ project: p, clips, onAdded, onReprocess }: { proje
   const [preview, setPreview] = useState<string | null>(null);
   const [broken, setBroken] = useState(false);
   useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview]);
+  // a preview of earlier settings would mislead
+  useEffect(() => setPreview(null), [start, end, hook, boxes, design]);
 
   const duration = p.duration ?? 0;
   const s = parse(start);
@@ -42,6 +44,7 @@ export function HandClipper({ project: p, clips, onAdded, onReprocess }: { proje
   const valid = !isNaN(length) && length >= MIN_LEN && length <= MAX_LEN && e <= duration + 0.1;
   const limits = camp?.brief;
   const outside = valid && !!limits && ((!!limits.min_duration && length < limits.min_duration) || (!!limits.max_duration && length > limits.max_duration));
+  const game43 = limits?.layout === "game43";
   const shown = design ?? limits?.hook_overlay.design ?? null;
 
   const now = () => video.current?.currentTime ?? 0;
@@ -52,7 +55,7 @@ export function HandClipper({ project: p, clips, onAdded, onReprocess }: { proje
   const markEnd = () => setEnd(fmtAt(now()));
   useHotkeys({ i: markStart, o: markEnd, ",": () => seek(now() - 0.1), ".": () => seek(now() + 0.1) });
 
-  const body = (): NewClip => ({ start: s, end: Math.min(e, duration), snap: false, hook: hook.trim() || undefined, hook_design: design, erase: boxes });
+  const body = (): NewClip => ({ start: s, end: Math.min(e, duration), snap: false, hook: hook.trim() || undefined, hook_design: game43 && !hook.trim() ? null : design, erase: boxes });
   const showPreview = async () => {
     setBusy("preview");
     try {
@@ -74,6 +77,8 @@ export function HandClipper({ project: p, clips, onAdded, onReprocess }: { proje
       setEnd("");
       setHook("");
       setPreview(null);
+      // the marks stay for the next clip, but their times belonged to this one: they apply to the whole next clip
+      setBoxes((list) => list.map((b) => ({ ...b, t0: null, t1: null })));
       onAdded();
     } catch (err) {
       toast((err as Error).message, "error");
@@ -111,6 +116,11 @@ export function HandClipper({ project: p, clips, onAdded, onReprocess }: { proje
               preload="metadata"
               playsInline
               onError={() => setBroken(true)}
+              onPause={() => (stopAt.current = null)}
+              onSeeking={() => {
+                const t = now();
+                if (stopAt.current != null && (t < s - 0.3 || t > stopAt.current + 0.3)) stopAt.current = null;
+              }}
               onTimeUpdate={() => {
                 const t = now();
                 setTime(t);
@@ -210,7 +220,7 @@ export function HandClipper({ project: p, clips, onAdded, onReprocess }: { proje
                 <Icon name="crop" /> {marking ? "Done marking" : "Remove existing logo"}
               </button>
               <span className="small muted">
-                {marking ? "Drag a box tightly around the logo on the video." : boxes.length ? `${boxes.length} marked, kept for the next clip too.` : "Only if the video already carries someone's logo."}
+                {marking ? "Drag a box tightly around the logo on the video." : boxes.length ? `${boxes.length} marked, kept for the next clip too (for its whole length).` : "Only if the video already carries someone's logo."}
               </span>
             </div>
             <BoxList boxes={boxes} onChange={setBoxes} now={now} />
@@ -219,7 +229,11 @@ export function HandClipper({ project: p, clips, onAdded, onReprocess }: { proje
           <div className="stack sm">
             <strong>3. Hook</strong>
             <input className="input" value={hook} maxLength={160} aria-label="Hook text" placeholder="e.g. He *never* saw this coming" onChange={(ev) => setHook(ev.target.value)} />
-            <span className="small muted">Leave it empty and the app writes one from the words spoken in the clip.</span>
+            {game43 ? (
+              <span className="small muted">This campaign uses Gaming 4:3, which shows no title. Leave this empty for no title; write a hook (or pick a style below) only if you want one on this clip.</span>
+            ) : (
+              <span className="small muted">Leave it empty and the app writes one from the words spoken in the clip.</span>
+            )}
             {limits && !limits.hook_overlay.enabled && !hook.trim() && <span className="small muted">This campaign's hook is off; typing one turns it on for this clip.</span>}
             <details>
               <summary className="small">Hook style{design ? " (changed for your next clips)" : " (the campaign's)"}</summary>

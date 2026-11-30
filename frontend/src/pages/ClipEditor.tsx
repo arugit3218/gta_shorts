@@ -30,6 +30,7 @@ interface Draft {
   layout: Layout;
   output_height: 720 | 1080;
   captions: boolean;
+  hide_caption_start: number;
   caption_preset: string;
   caption_style: Partial<CaptionStyle>;
   music_volume: number;
@@ -62,6 +63,7 @@ function draftFrom(c: Clip): Draft {
     layout: c.edit.layout,
     output_height: c.edit.output_height,
     captions: c.edit.captions,
+    hide_caption_start: c.edit.hide_caption_start ?? 0,
     caption_preset: c.edit.caption_preset,
     caption_style: c.edit.caption_style ?? {},
     music_volume: c.features?.music_volume ?? c.edit.music_volume ?? 0.25,
@@ -274,6 +276,7 @@ function ClipEditorInner({ id }: { id: string }) {
         layout: draft.layout,
         output_height: draft.output_height,
         captions: draft.captions,
+        hide_caption_start: draft.hide_caption_start,
         caption_preset: draft.caption_preset,
         ...(styleOverrides ? { caption_style: styleOverrides } : {}),
         music_volume: draft.music_volume,
@@ -316,6 +319,7 @@ function ClipEditorInner({ id }: { id: string }) {
           layout: draft.layout === "split" ? "center" : draft.layout,
           output_height: draft.output_height,
           captions: draft.captions,
+          hide_caption_start: draft.hide_caption_start,
           caption_preset: draft.caption_preset,
           ...(Object.keys(draft.caption_style).length ? { caption_style: draft.caption_style } : {}),
           ...campaignEdit(draft, draftFrom(clip), !!campaign),
@@ -776,6 +780,10 @@ function CaptionsPanel({ words, draft, set, onReset, captionsOff }: { captionsOf
         <input type="checkbox" checked={draft.captions && !captionsOff} disabled={captionsOff} onChange={(e) => set("captions", e.target.checked)} />
         <span>Burn captions into the video{captionsOff ? " (turned off in the campaign)" : ""}</span>
       </label>
+      <div className="field">
+        <label htmlFor="hide-cap-start">Hide captions at the start: {draft.hide_caption_start > 0 ? `none for the first ${draft.hide_caption_start}s` : "off"}</label>
+        <input id="hide-cap-start" type="range" min={0} max={10} step={0.5} value={draft.hide_caption_start} disabled={!draft.captions || captionsOff} onChange={(e) => set("hide_caption_start", +e.target.value)} />
+      </div>
       <div className="stack sm">
         {lines.map((l, i) => (
           <div className="caption-line" key={`${i}-${l[0].s}-${l.map((w) => w.w).join(" ")}`}>
@@ -1282,8 +1290,9 @@ function FullFrameControls({ clip, draft, set }: { clip: Clip; draft: Draft; set
 
 /** Take a logo that is already in the footage out of this clip: mark it on a frame from the clip. */
 function EraseControls({ clip, draft, set }: { clip: Clip; draft: Draft; set: SetDraft }) {
-  const [at, setAt] = useState((draft.start + draft.end) / 2);
+  const [rawAt, setAt] = useState((draft.start + draft.end) / 2);
   const [open, setOpen] = useState(false);
+  const at = Math.min(draft.end, Math.max(draft.start, rawAt)); // follows the trim
   return (
     <div className="stack sm">
       <strong>Logo already in the video</strong>

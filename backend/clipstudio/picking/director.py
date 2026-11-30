@@ -134,15 +134,22 @@ def sweep_leases(ctx, worker=None) -> int:
     """End every lease that has run out."""
     with _LEASE_LOCK:
         rows = ctx.db.query("SELECT * FROM projects WHERE pick_state = 'judging' AND lease_until IS NOT NULL AND lease_until < ?", (time.time(),))
+        ended = 0
         for p in rows:
-            _end_lease(ctx, p, worker)
-        return len(rows)
+            try:
+                _end_lease(ctx, p, worker)
+                ended += 1
+            except Exception:  # one project's failure must not keep the others from being released
+                log.exception("Could not end the lease on project %s", p.get("id"))
+        return ended
 
 
 def release(ctx, project: dict, worker=None) -> None:
     """The user takes a video back from a chat: the same as its lease running out."""
     with _LEASE_LOCK:
         p = ctx.db.one("SELECT * FROM projects WHERE id = ?", (project["id"],))
+        if p is None:  # deleted in the meantime: nothing to release
+            return
         if p.get("pick_state") == "judging":
             _end_lease(ctx, p, worker)
         else:

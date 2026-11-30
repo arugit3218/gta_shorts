@@ -320,6 +320,8 @@ export interface ClipEdit {
   caption_style?: Partial<CaptionStyle>;
   output_height: 720 | 1080;
   captions: boolean;
+  /** no captions for the first N seconds of the clip (0 or missing = show all) */
+  hide_caption_start?: number;
   has_caption_edits: boolean;
   music?: string | null;
   music_file?: string | null;

@@ -240,7 +240,9 @@ def _save(c: AppContext, row: dict, brief: Brief, *, name: str | None = None, st
     return _public(c, get_campaign(c, row["id"]), detail=True)
 
 
-VISUAL_KEYS = {"logo", "captions", "disclosure", "hook_overlay", "end_text", "caption_position", "sound_rule", "sounds", "allow_music", "allow_sfx", "output_height"}
+VISUAL_KEYS = {"logo", "captions", "disclosure", "hook_overlay", "end_text", "caption_position", "sound_rule", "sounds", "allow_music", "allow_sfx", "output_height",
+               # how the videos are made: framing, caption look, style/intensity, and who picks the clips (by hand adds the logo/hook only)
+               "layout", "caption_preset", "style", "intensity", "clip_choice", "type"}
 
 
 @router.get("/campaign-presets")
@@ -331,21 +333,29 @@ def delete_template(tid: str, c: AppContext = Depends(ctx)):
 def create_campaign(body: CreateCampaign, c: AppContext = Depends(ctx)):
     found: list[str] = []
     cid = new_id()
-    if body.template:
-        brief, found = build_from_template(c, body.template, cid, body.text or "")
-        if not (body.name or brief.name != "Untitled campaign"):
-            brief = brief.model_copy(update={"name": f"{templates.get(c, body.template)['name']} campaign"[:200]})
-    elif body.type:
-        brief, _, found = build_from_type(body.type, body.text or "")
-    else:
-        brief = preset_brief(body.preset)
-        if body.text:
-            patch, found = parse_brief(body.text)
-            brief = _apply_parsed(brief, patch)
-    if body.brief:
-        brief = merge_brief(brief, body.brief)
-    if body.name:
-        brief = brief.model_copy(update={"name": body.name})
+    try:
+        if body.template:
+            brief, found = build_from_template(c, body.template, cid, body.text or "")
+            if not (body.name or brief.name != "Untitled campaign"):
+                brief = brief.model_copy(update={"name": f"{templates.get(c, body.template)['name']} campaign"[:200]})
+        elif body.type:
+            brief, _, found = build_from_type(body.type, body.text or "")
+        else:
+            brief = preset_brief(body.preset)
+            if body.text:
+                patch, found = parse_brief(body.text)
+                brief = _apply_parsed(brief, patch)
+        if body.brief:
+            brief = merge_brief(brief, body.brief)
+        if body.name:
+            brief = brief.model_copy(update={"name": body.name})
+    except Exception as e:
+        if body.template:  # the template's logo was already copied into this campaign's folder: don't leave it behind
+            shutil.rmtree(c.paths.campaigns / cid, ignore_errors=True)
+        if isinstance(e, ValidationError):  # a bad value from the page → a clear 422, not a server error
+            err = e.errors()[0]
+            raise InvalidInput(f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}") from e
+        raise
     now = time.time()
     c.db.insert("campaigns", {"id": cid, "name": brief.name, "brief": brief.model_dump(), "status": "active", "created_at": now, "updated_at": now})
     return _public(c, get_campaign(c, cid), detail=True) | {"found": found}

@@ -21,6 +21,14 @@ function useSettled<T>(value: T, ms = 300): T {
   return v;
 }
 
+/** The server's drawing of a title. Text is cut to 160 characters (what the server accepts); if the drawing fails, say so. */
+export function HookPreviewImg({ text, design, alt }: { text: string; design: HookDesign; alt: string }) {
+  const [failed, setFailed] = useState("");
+  const src = media.hookPreview(text.slice(0, 160), design);
+  if (failed === src) return <span className="small muted">Preview unavailable right now.</span>;
+  return <img src={src} alt={alt} onError={() => setFailed(src)} />;
+}
+
 function Colour({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
     <label className="hd-colour">
@@ -99,7 +107,7 @@ export function HookDesigner({
         <>
           {live.design && !isClassic(live.design) && (
             <div className="hd-stage hd-live" style={backdrop ? { backgroundImage: `url(${backdrop})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}>
-              <img src={media.hookPreview(live.text, live.design)} alt="Your hook in this style" />
+              <HookPreviewImg text={live.text} design={live.design} alt="Your hook in this style" />
             </div>
           )}
           <span className="hint small muted">

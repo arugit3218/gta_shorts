@@ -5,10 +5,10 @@ import { api, media, type BulkChange } from "../api";
 import { usePoll } from "../hooks";
 import type { CaptionStyle, Clip, DesignPatch, EndTextSpec, HookDesign, Layout, Polish, Project } from "../types";
 import { LAYOUT_OPTIONS } from "./framing";
-import { HookDesigner } from "./hookDesigner";
+import { HookDesigner, HookPreviewImg } from "./hookDesigner";
 import { Icon } from "./Icon";
 import { DEFAULT_POLISH, END_TEMPLATES, HookStylePicker, PolishControls } from "./polish";
-import { Modal, Spinner, plural, useToast } from "./ui";
+import { Alert, Modal, Spinner, plural, useToast } from "./ui";
 
 type Scope = "selected" | "unrejected" | "approved" | "all";
 type Tab = "title" | "captions" | "editing" | "end" | "format";
@@ -21,6 +21,7 @@ interface Changes {
   adjust: DesignPatch; // parts of each clip's own look
   titleSeconds?: number;
   captions?: boolean;
+  hideStart?: number; // no captions for the first N seconds (0 = show them all again)
   preset?: string;
   style: Partial<CaptionStyle>;
   position?: number | "auto";
@@ -36,12 +37,19 @@ interface Changes {
 
 const EMPTY: Changes = { text: "", adjust: {}, style: {}, polish: {}, end: {} };
 
-/** What gets sent to the server for these changes. */
-function request(c: Changes): BulkChange {
+/** Drop keys whose value is undefined ("Leave as is"), so they don't count as changes. */
+function defined<T extends object>(o: T): T {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+}
+const norm = (c: Changes): Changes => ({ ...c, adjust: defined(c.adjust), style: defined(c.style), polish: defined(c.polish), end: defined(c.end) });
+
+/** What gets sent to the server for these changes. ``titleOn``: the title settings count (see ``titleActive``). */
+function request(raw: Changes, titleOn = true): BulkChange {
+  const c = norm(raw);
   const body: BulkChange = {};
   const edit: NonNullable<BulkChange["edit"]> = {};
   if (c.show === false) body.hook_source = "none";
-  else {
+  else if (titleOn) {
     const hook: NonNullable<NonNullable<BulkChange["edit"]>["hook_overlay"]> = {};
     if (c.show) hook.enabled = true;
     if (c.wording === "title" || c.wording === "hook") body.hook_source = c.wording;
@@ -54,6 +62,7 @@ function request(c: Changes): BulkChange {
     else if (Object.keys(c.adjust).length || c.titleSeconds != null) body.design_patch = { ...c.adjust, ...timed };
   }
   if (c.captions != null) body.captions = c.captions;
+  if (c.hideStart != null) edit.hide_caption_start = c.hideStart;
   if (c.preset) edit.caption_preset = c.preset;
   if (Object.keys(c.style).length) edit.caption_style = c.style;
   if (c.position === "auto") body.caption_position_auto = true;
@@ -71,11 +80,12 @@ function request(c: Changes): BulkChange {
 }
 
 /** The changes in words, each with how to take it back. */
-function summary(c: Changes): [string, Partial<Changes>][] {
+function summary(raw: Changes, titleOn = true): [string, Partial<Changes>][] {
+  const c = norm(raw);
   const out: [string, Partial<Changes>][] = [];
   const add = (on: unknown, label: string, undo: Partial<Changes>) => on && out.push([label, undo]);
   add(c.show != null, c.show ? "Title shown" : "Title hidden", { show: undefined });
-  if (c.show !== false) {
+  if (c.show !== false && titleOn) {
     add(c.wording, `Title says: ${c.wording === "title" ? "clip title" : c.wording === "hook" ? "hook line" : "your text"}`, { wording: undefined });
     add(c.design, "New title look", { design: undefined });
     add(c.adjust.size != null, "Title size", { adjust: { ...c.adjust, size: undefined } });
@@ -86,6 +96,7 @@ function summary(c: Changes): [string, Partial<Changes>][] {
     add(c.titleSeconds != null, `Title shows ${c.titleSeconds}s`, { titleSeconds: undefined });
   }
   add(c.captions != null, c.captions ? "Captions on" : "Captions off", { captions: undefined });
+  add(c.hideStart != null, c.hideStart ? `No captions for the first ${c.hideStart}s` : "Captions from the start", { hideStart: undefined });
   add(c.preset, "Caption look", { preset: undefined });
   for (const k of Object.keys(c.style) as (keyof CaptionStyle)[]) {
     const { [k]: _gone, ...rest } = c.style;
@@ -99,7 +110,7 @@ function summary(c: Changes): [string, Partial<Changes>][] {
   add(c.music, "Music", { music: undefined });
   add(c.sfx, "Sound effects", { sfx: undefined });
   add(c.blur, "Source caption blur", { blur: undefined });
-  add(Object.keys(c.end).length, "End text", { end: {} });
+  add(Object.keys(c.end).length > 0, "End text", { end: {} });
   add(c.layout, "Framing", { layout: undefined });
   add(c.aspect, `Shape ${c.aspect}`, { aspect: undefined });
   add(c.height, `${c.height}p`, { height: undefined });
@@ -143,8 +154,10 @@ export function BulkEditDialog({ project, clips, selected, onClose, onDone }: { 
   const [scope, setScope] = useState<Scope>(selected.length ? "selected" : "unrejected");
   const [render, setRender] = useState(true);
   const [busy, setBusy] = useState(false);
-  const presets = usePoll(api.captionPresets, []).data;
-  const titleStyles = usePoll(api.hookStyles, []).data;
+  const presetsQ = usePoll(api.captionPresets, []);
+  const presets = presetsQ.data;
+  const stylesQ = usePoll(api.hookStyles, []);
+  const titleStyles = stylesQ.data;
   const set = (p: Partial<Changes>) => setC((old) => ({ ...old, ...p }));
 
   const targets = clips.filter((x) => (scope === "selected" ? selected.includes(x.id) : scope === "approved" ? x.status === "approved" : scope === "unrejected" ? x.status !== "rejected" : true));
@@ -160,9 +173,12 @@ export function BulkEditDialog({ project, clips, selected, onClose, onDone }: { 
   const capY = typeof c.position === "number" ? c.position : (f?.text_layout?.caption_position ?? style?.position ?? 0.7);
   const polish = { ...DEFAULT_POLISH, ...f?.polish, ...c.polish };
   const end = { enabled: false, text: "", duration: 2.5, style: "dark", look: "overlay", ...f?.end_text, ...c.end } as EndTextSpec;
+  // Gaming 4:3 has no title by itself: any title setting would turn it on, so they only count after an explicit Show
+  const game43 = targets.some((x) => (c.layout ?? x.edit?.layout) === "game43");
+  const titleOn = c.show === true || (c.show === undefined && !game43);
   const classicTargets = targets.some((x) => !x.features?.hook_overlay.design);
-  const changes = summary(c);
-  const body = request(c);
+  const changes = summary(c, titleOn);
+  const body = request(c, titleOn);
   const ready = Object.keys(body).length > 0 && targets.length > 0;
 
   const go = async () => {
@@ -173,12 +189,27 @@ export function BulkEditDialog({ project, clips, selected, onClose, onDone }: { 
       const without = targets.filter((x) => !withVideo.includes(x.id)).map((x) => x.id);
       let updated = 0;
       let rendering = 0;
-      if (withVideo.length) {
-        const r = await api.bulkClips(project.id, { ...body, ids: withVideo, render: true });
-        updated += r.updated;
-        rendering += r.rendering;
+      let part = "";
+      try {
+        if (withVideo.length) {
+          part = "the clips with a video";
+          const r = await api.bulkClips(project.id, { ...body, ids: withVideo, render: true });
+          updated += r.updated;
+          rendering += r.rendering;
+        }
+        if (without.length) {
+          part = "the clips without a video";
+          updated += (await api.bulkClips(project.id, { ...body, ids: without, render: false })).updated;
+        }
+      } catch (e) {
+        // a first part may already have changed: refresh so the page isn't stale, and say what happened
+        if (updated || rendering) {
+          onDone();
+          toast(`Changed ${plural(updated, "clip")} with a video, but ${part} failed: ${(e as Error).message}`, "error");
+        } else toast((e as Error).message, "error");
+        setBusy(false);
+        return;
       }
-      if (without.length) updated += (await api.bulkClips(project.id, { ...body, ids: without, render: false })).updated;
       toast(updated ? `Changed ${plural(updated, "clip")}${rendering ? `, ${rendering} re-rendering` : ""}` : "Nothing to change: those clips already use this");
       onDone();
       onClose();
@@ -244,7 +275,8 @@ export function BulkEditDialog({ project, clips, selected, onClose, onDone }: { 
         {tab === "title" && (
           <div className="stack">
             <Pick label="Title on the video" value={c.show} options={[[true, "Show"], [false, "Hide"]]} onChange={(show) => set({ show })} />
-            {c.show !== false && (
+            {game43 && c.show === undefined && <span className="hint">Gaming 4:3 has no title unless one is set up on the clip. Choose Show to turn it on and change how it looks.</span>}
+            {titleOn && (
               <>
                 <Pick
                   label="What it says"
@@ -257,25 +289,26 @@ export function BulkEditDialog({ project, clips, selected, onClose, onDone }: { 
                   onChange={(wording) => set({ wording })}
                 />
                 {c.wording === "custom" && <input className="input" value={c.text} maxLength={160} aria-label="Title text for every clip" placeholder="e.g. Wait for *it*" onChange={(e) => set({ text: e.target.value })} />}
-                <Slider id="bulk-title-secs" label="Shows for" shown={c.titleSeconds != null ? `the first ${c.titleSeconds}s` : <span className="muted">left as is</span>} value={c.titleSeconds ?? f?.hook_overlay.duration ?? 3.5} min={1} max={10} step={0.5} onChange={(titleSeconds) => set({ titleSeconds, adjust: { ...c.adjust, whole_clip: undefined } })} />
+                <Slider id="bulk-title-secs" label="Shows for" shown={c.titleSeconds != null ? `the first ${c.titleSeconds}s` : <span className="muted">left as is</span>} value={c.titleSeconds ?? f?.hook_overlay.duration ?? 3.5} min={1} max={10} step={0.5} onChange={(titleSeconds) => set({ titleSeconds, adjust: { ...c.adjust, whole_clip: undefined }, ...(c.design ? { design: { ...c.design, whole_clip: false } } : {}) })} />
                 <div className="field">
                   <span className="label-text">Look</span>
                   <div className="seg">
                     <button type="button" className={!c.design ? "active" : ""} onClick={() => set({ design: undefined })}>
                       Keep each clip's look
                     </button>
-                    <button type="button" className={c.design ? "active" : ""} onClick={() => ownDesign && set({ design: look ?? ownDesign, adjust: {} })}>
+                    <button type="button" className={c.design ? "active" : ""} disabled={!ownDesign} onClick={() => ownDesign && set({ design: look ?? ownDesign, adjust: {} })}>
                       One new look for all
                     </button>
                   </div>
+                  {!ownDesign && <span className="hint">{stylesQ.error ? `Title looks didn't load: ${stylesQ.error}` : "Loading title looks…"}</span>}
                 </div>
                 {c.design ? (
-                  <HookDesigner value={c.design} onChange={(design) => set({ design })} sample={sample} backdrop={backdrop} />
+                  <HookDesigner value={c.design} onChange={(design) => set({ design, ...(design.whole_clip ? { titleSeconds: undefined } : {}) })} sample={sample} backdrop={backdrop} />
                 ) : (
                   look && (
                     <>
                       <div className="hd-stage hd-live" style={{ backgroundImage: `url(${backdrop})`, backgroundSize: "cover", backgroundPosition: "center" }}>
-                        <img src={media.hookPreview(sample, look)} alt="How the first clip's title will look" />
+                        <HookPreviewImg text={sample} design={look} alt="How the first clip's title will look" />
                       </div>
                       <div className="grid cols-2">
                         <Slider id="bulk-title-size" label="Text size" shown={c.adjust.size != null ? `${Math.round(c.adjust.size * 1000)}` : <span className="muted">left as is</span>} value={look.size} min={0.018} max={0.07} step={0.001} onChange={(size) => set({ adjust: { ...c.adjust, size } })} />
@@ -312,9 +345,15 @@ export function BulkEditDialog({ project, clips, selected, onClose, onDone }: { 
           </div>
         )}
 
+        {tab === "captions" && !(style && presets) && (presetsQ.error ? <Alert kind="danger">Caption looks didn't load: {presetsQ.error}</Alert> : <div className="skeleton" style={{ height: 120 }} />)}
         {tab === "captions" && style && presets && (
           <div className="stack">
             <Pick label="Captions" value={c.captions} options={[[true, "On"], [false, "Off"]]} onChange={(captions) => set({ captions })} />
+            <div className="stack sm">
+              <Slider id="bulk-hide-start" label="Hide captions at the start" shown={c.hideStart == null ? <span className="muted">left as is</span> : c.hideStart === 0 ? "show from the start" : `none for the first ${c.hideStart}s`} value={c.hideStart ?? 0} min={0} max={10} step={0.5} onChange={(hideStart) => set({ hideStart })} />
+              {c.hideStart != null && <button type="button" className="btn sm" onClick={() => set({ hideStart: undefined })}>Leave as is</button>}
+              <span className="small muted">Words spoken in those first seconds get no caption; the captions carry on after that. 0 brings them all back.</span>
+            </div>
             <div className="field">
               <label htmlFor="bulk-cap-preset">Caption look</label>
               <select id="bulk-cap-preset" className="select" value={c.preset ?? ""} onChange={(e) => set({ preset: e.target.value || undefined, style: {} })}>
@@ -383,7 +422,7 @@ export function BulkEditDialog({ project, clips, selected, onClose, onDone }: { 
         {tab === "end" && (
           <div className="stack">
             <Pick label="Text at the end" value={c.end.enabled} options={[[true, "Show"], [false, "Hide"]]} onChange={(enabled) => set({ end: enabled === undefined ? {} : enabled ? { ...c.end, enabled, text: c.end.text ?? (end.text || END_TEMPLATES[0]) } : { enabled } })} />
-            {c.end.enabled !== false && (
+            {c.end.enabled === true && (
               <>
                 <input className="input" value={c.end.text ?? end.text} maxLength={160} aria-label="End text" placeholder="e.g. Follow for part 2" onChange={(e) => set({ end: { ...c.end, text: e.target.value } })} />
                 <div className="row wrap" style={{ gap: 6 }}>

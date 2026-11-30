@@ -209,6 +209,7 @@ class ClipEdit(BaseModel):
     caption_style: CaptionStyleOverrides | None = None
     output_height: Literal[720, 1080] | None = None
     captions: bool | None = None
+    hide_caption_start: float | None = Field(None, ge=0, le=10)  # no captions for the first N seconds of the clip (0 = show all)
     music_volume: float | None = Field(None, ge=0, le=1)
     # none | auto | upload | mood:<mood> | lib:<mood>/<file>
     music: str | None = Field(None, max_length=300, pattern=r"^(none|auto|upload|mood:[a-z]+|lib:[a-z]+/[^/\\]+)$")

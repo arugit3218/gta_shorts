@@ -1206,6 +1206,7 @@ function TextOnVideoCard({ b, set, setSub, lookY, backdrop }: { b: Brief; set: S
               Title text on the video? <HelpTip topic="hook_title" />
             </b>
             <span>A short title like “Nobody expected this” at the top. Title-line looks stay for the whole clip; simple looks show for the first few seconds.</span>
+            {b.layout === "game43" && <span className="small" style={{ color: "var(--warn)" }}>Gaming 4:3 hides the title by default, whatever this says, unless you turn it on for a clip (in the editor or with Edit clips).</span>}
           </div>
           <div className="seg">
             <button className={b.hook_overlay.enabled ? "active" : ""} onClick={() => setSub("hook_overlay", { enabled: true })}>

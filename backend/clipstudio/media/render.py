@@ -92,6 +92,7 @@ class RenderSpec:
     # gaming layouts: where the character detector lives (None = follow motion instead), source times to
     # show the whole game frame, and whether captions sit on the webcam/game seam
     detector_dir: Path | None = None
+    allow_model_downloads: bool | None = None  # None = read the app setting (CLIPSTUDIO_ALLOW_MODEL_DOWNLOADS)
     full_frame: list[tuple[float, float]] = field(default_factory=list)  # seconds relative to clip start
     caption_seam: bool = False
     words: list[CapWord] = field(default_factory=list)  # times relative to clip start
@@ -729,14 +730,16 @@ def render_clip(
         band: TextBand | None = None
         collector = TextCollector() if spec.blur_burned == "auto" else None
         narrower = ASPECTS[spec.aspect] < spec.src_w / spec.src_h - 0.01
-        motion = MotionCollector(crop_frac=ASPECTS[spec.aspect] / (spec.src_w / spec.src_h)) if (spec.follow_action and narrower and spec.layout in ("auto", "center", "stream", "game43")) else None
+        # gaming 4:3 follows within a 4:3 gameplay crop, not the 9:16 one
+        crop_aspect = 4 / 3 if (spec.layout == "game43" and ASPECTS[spec.aspect] < 0.7) else ASPECTS[spec.aspect]
+        motion = MotionCollector(crop_frac=min(1.0, crop_aspect / (spec.src_w / spec.src_h))) if (spec.follow_action and narrower and spec.layout in ("auto", "center", "stream", "game43")) else None
         hooks = [cb for cb in (collector.add if collector else None, motion.add if motion else None) if cb]
 
         def fan(t: float, small) -> None:
             for cb in hooks:
                 cb(t, small)
 
-        needs_faces = face_track and (spec.layout in ("auto", "track", "split") or (spec.layout in ("stream", "game43") and not (spec.stream or {}).get("cam")))
+        needs_faces = face_track and (spec.layout in ("auto", "track", "split") or (spec.layout in ("stream", "game43") and not (spec.stream or {}).get("cam") and not (spec.layout == "game43" and ASPECTS[spec.aspect] >= 0.7)))
         scanned = False
         if needs_faces and narrower:
             try:
@@ -852,16 +855,20 @@ def plan_game_view(spec: RenderSpec, layout: str, stream: dict | None, *, cancel
         return None
     if (stream or {}).get("game_follow") is False:
         return None
-    if not download and not (spec.detector_dir / gametrack.MODEL_NAME).exists():
-        return None
-    model = gametrack.ensure_model(spec.detector_dir)
+    allowed = spec.allow_model_downloads
+    if allowed is None:
+        from ..config import Env
+
+        allowed = Env().allow_model_downloads
+    # previews (download=False) only ever use a model file that's already there and complete
+    model = gametrack.ensure_model(spec.detector_dir, allow_download=bool(allowed) and download)
     if model is None:
         return None
     w, h = spec.out_size()
     p = game_panels(layout, w, h, stream)
     gw, gh = crop_size(spec.src_w, spec.src_h, w / p.game_h)
     try:
-        seen = gametrack.scan(spec.src, spec.start, spec.end, gametrack.Detector(model), cancel=cancel, on_progress=on_progress)
+        seen = gametrack.scan(spec.src, spec.start, spec.end, gametrack.cached_detector(model), cancel=cancel, on_progress=on_progress)
         return gametrack.plan_view(seen, src_w=spec.src_w, src_h=spec.src_h, crop_w=gw, crop_h=gh, cam=(stream or {}).get("cam"), duration=spec.duration, out_fps=spec.fps(), forced_full=spec.full_frame)
     except Cancelled:
         raise

@@ -17,7 +17,7 @@ from ..errors import InvalidInput, NotFound
 from ..campaigns import posting
 from ..campaigns import service as campaign_service
 from ..campaigns.service import campaign_brief, features
-from ..jobs.pipeline import clip_words, find_section, media_for_clip, render_spec
+from ..jobs.pipeline import clip_words, find_section, media_for_clip, render_signature, render_spec
 from ..jobs.worker import Worker
 from ..media.hooks import FONTS, HookDesign
 from ..media.hooks import PRESETS as PRESETS_HOOK
@@ -105,11 +105,12 @@ def clip_words_api(clip_id: str, context: float = Query(15.0, ge=0, le=120), c: 
     return {"start": clip["start"], "end": clip["end"], "words": words, "context_words": around, "edited": bool(clip["edit"].get("caption_words")), "source_duration": project["duration"], "source_offset": offset, "source_range": [lo_lim, hi_lim]}
 
 
-def merge_edit(old: dict, changes: ClipEdit, *, stack_captions: bool = False) -> dict:
+def merge_edit(old: dict, changes: ClipEdit, *, stack_captions: bool = False, trash: list[Path] | None = None) -> dict:
     """A clip's stored edit with ``changes`` on top. Only what is set changes anything.
 
     The editor sends a clip's whole caption look, which replaces what's stored. A change to many clips at once
-    (``stack_captions``) adds to each clip's own caption settings, and picking a look keeps their position."""
+    (``stack_captions``) adds to each clip's own caption settings, and picking a look keeps their position.
+    A replaced uploaded music file is added to ``trash`` (delete it once the edit is saved) or deleted now."""
     edit = dict(old)
     e = changes.model_dump(exclude_none=True)
     if changes.erase is not None:
@@ -132,7 +133,8 @@ def merge_edit(old: dict, changes: ClipEdit, *, stack_captions: bool = False) ->
         if k in e:
             e[k] = (edit.get(k) or {}) | {x: v for x, v in e[k].items() if v is not None}
     if "music" in e and e["music"] != "upload" and edit.get("music_path"):
-        Path(edit.pop("music_path")).unlink(missing_ok=True)
+        old_music = Path(edit.pop("music_path"))
+        trash.append(old_music) if trash is not None else old_music.unlink(missing_ok=True)
     if "caption_preset" in e and "caption_style" not in e:
         edit.pop("caption_style", None)  # picking a preset resets custom overrides
     return edit | e
@@ -161,23 +163,28 @@ def patch_clip(clip_id: str, body: ClipPatch, c: AppContext = Depends(ctx)):
             raise InvalidInput("Clips must be between 3 seconds and 3 minutes")
         upd["start"], upd["end"] = round(start, 3), round(end, 3)
     edit = dict(clip["edit"])
+    trash: list[Path] = []  # uploaded music replaced by this edit: deleted only once it is saved
     if body.edit is not None:
-        edit = merge_edit(edit, body.edit)
+        edit = merge_edit(edit, body.edit, trash=trash)
     if body.reset_captions:
         edit.pop("caption_words", None)
     if body.caption_words is not None:
         ws = sorted((w.model_dump() for w in body.caption_words if w.w.strip()), key=lambda w: w["s"])
         edit["caption_words"] = [{"w": w["w"].strip(), "s": round(w["s"], 3), "e": round(max(w["e"], w["s"] + 0.05), 3)} for w in ws]
     if body.remove_music and edit.get("music_path"):
-        Path(edit.pop("music_path")).unlink(missing_ok=True)
+        trash.append(Path(edit.pop("music_path")))
     if edit != clip["edit"]:
         upd["edit"] = edit
-    video_changed = "start" in upd or "end" in upd or ({k: v for k, v in edit.items() if k != "post"} != {k: v for k, v in clip["edit"].items() if k != "post"})
+    # also catches a title / hook-line change when the burned-in title follows it
+    video_changed = render_signature(c, project, clip | upd) != render_signature(c, project, clip)
     if video_changed and clip["render_status"] in ("done", "failed"):
         upd["render_status"] = "stale"
+    # a render running right now notices the change when it finishes and ends stale (see render_one)
     if upd:
         c.db.update("clips", clip_id, upd)
         _record_patch(c, clip, upd)
+    for f in trash:
+        f.unlink(missing_ok=True)
     return clip_detail(clip_id, c)
 
 

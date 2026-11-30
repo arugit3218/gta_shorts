@@ -181,41 +181,52 @@ def create_clips(ctx: AppContext, project: dict, ranges: list[dict], *, origin: 
     weights = settings.weights.normalised()
     audio = load_audio_profile(ctx, project)
     dur = project["duration"] or t.duration
+    # replacing: the old clips go only after every new one is scored and stored (create, then replace)
+    old_rows: list[dict] = []
     if replace:
         posted = posted_ids(ctx.db)  # posted clips keep their post history
-        for old in ctx.db.query("SELECT id, render_path, thumb_path FROM clips WHERE project_id = ?", (project["id"],)):
-            if old["id"] in posted:
-                continue
-            for pth in (old["render_path"], old["thumb_path"]):
-                if pth:
-                    Path(pth).unlink(missing_ok=True)
+        old_rows = [o for o in ctx.db.query("SELECT id, render_path, thumb_path, start, \"end\", status FROM clips WHERE project_id = ?", (project["id"],)) if o["id"] not in posted]
+    old_ids = {o["id"] for o in old_rows}
+    rank0 = max((r["rank"] or 0 for r in ctx.db.query("SELECT id, rank FROM clips WHERE project_id = ?", (project["id"],)) if r["id"] not in old_ids), default=0)
+    out = []
+    try:
+        for k, r in enumerate(ranges, 1):
+            s, e = r["start"], r["end"]
+            if r.get("snap", True):
+                s, e = snap_to_words(t.words, s, e, dur)
+            cand = score_range(t, audio, s, e, source_height=project.get("height") or 1080, weights=weights)
+            m = metadata_for(ctx, project, t, cand) if cand.i1 > cand.i0 else {"title": "", "hooks": [], "description": "", "hashtags": []}
+            if r.get("title"):
+                m["title"] = r["title"]
+            if r.get("hook"):
+                m["hooks"] = [r["hook"], *[h for h in m.get("hooks", []) if h != r["hook"]]][:3]
+            if r.get("hashtags"):
+                m["hashtags"] = r["hashtags"]
+            reasons = list(cand.score.reasons)
+            if r.get("reason"):
+                reasons.insert(0, f"AI pick: {r['reason']}")
+            total = cand.score.total
+            if r.get("score") is not None:
+                # blend: the AI's opinion counts, but our transcript evidence keeps it honest
+                total = round(0.5 * total + 0.5 * max(0.0, min(100.0, r["score"])), 1)
+            cid = insert_clip(ctx, project, cand, r.get("rank") or rank0 + k, m, opts, weights, total=total, reasons=reasons, origin=origin, candidate_id=r.get("candidate_id"), pick_id=r.get("pick_id"), analysis_extra=r.get("analysis"))
+            out.append(cid)
+        if old_rows:
             from ..picking.learn import record_ctx
 
-            record_ctx(ctx, old["id"], "deleted", actor="user")
-            ctx.db.execute("DELETE FROM clips WHERE id = ?", (old["id"],))
-    rank0 = (ctx.db.one("SELECT MAX(rank) AS r FROM clips WHERE project_id = ?", (project["id"],)) or {}).get("r") or 0
-    out = []
-    for k, r in enumerate(ranges, 1):
-        s, e = r["start"], r["end"]
-        if r.get("snap", True):
-            s, e = snap_to_words(t.words, s, e, dur)
-        cand = score_range(t, audio, s, e, source_height=project.get("height") or 1080, weights=weights)
-        m = metadata_for(ctx, project, t, cand) if cand.i1 > cand.i0 else {"title": "", "hooks": [], "description": "", "hashtags": []}
-        if r.get("title"):
-            m["title"] = r["title"]
-        if r.get("hook"):
-            m["hooks"] = [r["hook"], *[h for h in m.get("hooks", []) if h != r["hook"]]][:3]
-        if r.get("hashtags"):
-            m["hashtags"] = r["hashtags"]
-        reasons = list(cand.score.reasons)
-        if r.get("reason"):
-            reasons.insert(0, f"AI pick: {r['reason']}")
-        total = cand.score.total
-        if r.get("score") is not None:
-            # blend: the AI's opinion counts, but our transcript evidence keeps it honest
-            total = round(0.5 * total + 0.5 * max(0.0, min(100.0, r["score"])), 1)
-        cid = insert_clip(ctx, project, cand, r.get("rank") or rank0 + k, m, opts, weights, total=total, reasons=reasons, origin=origin, candidate_id=r.get("candidate_id"), pick_id=r.get("pick_id"), analysis_extra=r.get("analysis"))
-        out.append(cid)
+            with ctx.db.tx():  # all or nothing; events are written while the rows still exist
+                for o in old_rows:
+                    record_ctx(ctx, o["id"], "deleted", before={"start": o["start"], "end": o["end"], "status": o["status"]}, actor="system")
+                    ctx.db.execute("DELETE FROM clips WHERE id = ?", (o["id"],))
+    except Exception:
+        if replace:  # the old clips stay exactly as they were
+            for cid in out:
+                ctx.db.execute("DELETE FROM clips WHERE id = ?", (cid,))
+        raise
+    for o in old_rows:  # files only after the swap is committed
+        for pth in (o["render_path"], o["thumb_path"]):
+            if pth:
+                Path(pth).unlink(missing_ok=True)
     if project["status"] != "ready":
         ctx.db.update("projects", project["id"], {"status": "ready", "error": None})
     return out
@@ -851,6 +862,8 @@ def render_spec(ctx: AppContext, project: dict, clip: dict, *, cancel: CancelTok
     feat = features(ctx, project, clip, brief)
     words = clip_words(ctx, project, clip)
     duration = clip["end"] - clip["start"]
+    hide = float(edit.get("hide_caption_start") or 0)  # captions start after this many seconds; sound cues still use every word
+    shown = [w for w in words if w.s >= hide - 0.01] if hide > 0 else words
     analysis = clip.get("analysis") or {}
     lib = ctx.paths.library
 
@@ -919,7 +932,7 @@ def render_spec(ctx: AppContext, project: dict, clip: dict, *, cancel: CancelTok
         follow_action=settings.follow_action,
         auto_fallback=settings.auto_fallback,
         auto_stream=settings.auto_stream,
-        words=words,
+        words=shown,
         style=caption_style_for(ctx, clip, brief)[0].model_copy(update={"position": tl["caption_position"]}),
         captions=feat["captions"],
         normalise_audio=settings.normalise_audio,
@@ -974,6 +987,31 @@ def ff_has_audio(path: Path) -> bool:
     return _AUDIO_CACHE[key]
 
 
+def render_signature(ctx: AppContext, project: dict, clip: dict) -> list:
+    """Everything that changes how a clip looks when rendered: its range, its edit (not the post text) and the
+    burned-in title as it will be drawn (it follows the clip's title / hook line)."""
+    edit = {k: v for k, v in (clip.get("edit") or {}).items() if k != "post"}
+    try:
+        hook = features(ctx, project, clip, campaign_brief(ctx, project)[1])["hook_overlay"]
+    except Exception:
+        hook = None
+    return [clip["start"], clip["end"], edit, hook]
+
+
+def _finish_render(ctx: AppContext, project: dict, clip: dict, values: dict, new_analysis: dict, out: Path, thumb: str | None) -> None:
+    """Store a finished render on the freshest copy of the clip: merge into its current analysis, and call it
+    stale (not done) when it was edited while rendering."""
+    db = ctx.db
+    fresh = db.one("SELECT * FROM clips WHERE id = ?", (clip["id"],))
+    if fresh is None:  # deleted while rendering
+        out.unlink(missing_ok=True)
+        if thumb:
+            Path(thumb).unlink(missing_ok=True)
+        return
+    stale = render_signature(ctx, project, fresh) != render_signature(ctx, project, clip)
+    db.update("clips", clip["id"], values | {"render_status": "stale" if stale else "done", "analysis": (fresh["analysis"] or {}) | new_analysis})
+
+
 def render_one(ctx: AppContext, project: dict, clip: dict, cancel: CancelToken, on_progress=None) -> None:
     db = ctx.db
     settings = ctx.settings.get()
@@ -986,8 +1024,8 @@ def render_one(ctx: AppContext, project: dict, clip: dict, cancel: CancelToken, 
         try:
             r = render_variant(ctx, project, clip, cancel, on_progress)
             silent = ((clip.get("edit") or {}).get("montage") or {}).get("audio", "song") == "silent"
-            analysis = clip["analysis"] | r["analysis"] | {"qa": quality_check(settings, Path(r["render_path"]), not silent, song=True)}
-            db.update("clips", clip["id"], {"render_status": "done", "render_path": r["render_path"], "thumb_path": r["thumb_path"], "analysis": analysis})
+            analysis = r["analysis"] | {"qa": quality_check(settings, Path(r["render_path"]), not silent, song=True)}
+            _finish_render(ctx, project, clip, {"render_path": r["render_path"], "thumb_path": r["thumb_path"]}, analysis, Path(r["render_path"]), r["thumb_path"])
         except Exception as e:
             db.update("clips", clip["id"], {"render_status": "failed" if not cancel.cancelled else "pending", "render_error": str(e)[:500]})
             raise
@@ -1002,7 +1040,7 @@ def render_one(ctx: AppContext, project: dict, clip: dict, cancel: CancelToken, 
             cold = render_cold_open(spec, out, clip, on_progress=on_progress, cancel=cancel, face_track=face)
         res = cold or render_clip(spec, out, on_progress=on_progress, cancel=cancel, face_track=face)
         thumb = make_thumbnail(out, out_dir / f"{clip['id']}.jpg", t=min(1.0, res.out_duration / 2 if res.out_duration else spec.duration / 2))
-        analysis = clip["analysis"] | {
+        analysis = {
             "layout_used": res.layout_used,
             "face_ratio": round(res.face_ratio, 2),
             "burned_text": res.burned_text,
@@ -1017,7 +1055,7 @@ def render_one(ctx: AppContext, project: dict, clip: dict, cancel: CancelToken, 
             # music / campaign sound are only mixed into a source that has an audio track
             "qa": quality_check(settings, out, spec.has_audio and (spec.original_volume > 0.01 or bool(spec.music or spec.sound))),
         }
-        db.update("clips", clip["id"], {"render_status": "done", "render_path": str(out), "thumb_path": str(thumb), "analysis": analysis})
+        _finish_render(ctx, project, clip, {"render_path": str(out), "thumb_path": str(thumb)}, analysis, out, str(thumb))
     except Exception as e:
         db.update("clips", clip["id"], {"render_status": "failed" if not cancel.cancelled else "pending", "render_error": str(e)[:500]})
         raise
@@ -1058,6 +1096,7 @@ def render_cold_open(spec: RenderSpec, out: Path, clip: dict, *, on_progress=Non
         start=spec.start + a,
         end=spec.start + b,
         words=[CapWord(w.w, round(w.s - a, 3), round(w.e - a, 3)) for w in spec.words if w.s >= a - 0.05 and w.e <= b + 0.05],
+        full_frame=[(max(0.0, x0 - a), min(b - a, x1 - a)) for x0, x1 in spec.full_frame if x1 > a and x0 < b],  # clip-relative: shift into the teaser
         jumpcut="off",
         segments=None,
         sfx=[],
@@ -1099,8 +1138,9 @@ def run_render(ctx: AppContext, job: dict, cancel: CancelToken) -> None:
     db = ctx.db
     prog = Progress(db, job["id"], RENDER_STAGES)
     clip = db.one("SELECT * FROM clips WHERE id = ?", (job["payload"]["clip_id"],))
-    if clip is None:
-        raise ClipStudioError("Clip no longer exists")
+    if clip is None:  # removed (e.g. replaced by new picks) while it waited: nothing to do
+        log.info("Render job %s skipped: its clip no longer exists", job["id"])
+        return
     project = db.one("SELECT * FROM projects WHERE id = ?", (clip["project_id"],))
     prog.start("render")
     try:

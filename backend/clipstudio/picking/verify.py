@@ -167,6 +167,17 @@ def verify(ctx, project: dict, clips: list[dict], *, transcript=None, dur_range:
             res.accepted.append(_label(c))
         if fixes:
             an["fixed"] = fixes
-        if an != (c.get("analysis") or {}):
-            ctx.db.update("clips", c["id"], {"analysis": an})
+        # re-read just before writing: a render may have stored its own results (qa, output_duration) since this
+        # pass began, and writing the old copy back would erase them. Only this pass's keys are applied.
+        row = ctx.db.one("SELECT analysis FROM clips WHERE id = ?", (c["id"],))
+        fresh = dict((row or {}).get("analysis") or {})
+        merged = dict(fresh)
+        if "needs_you" in an:
+            merged["needs_you"] = an["needs_you"]
+        else:
+            merged.pop("needs_you", None)
+        if fixes:
+            merged["fixed"] = fixes
+        if row is not None and merged != fresh:
+            ctx.db.update("clips", c["id"], {"analysis": merged})
     return res

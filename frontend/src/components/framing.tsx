@@ -43,16 +43,24 @@ function CropTile({ src, box, w, h }: { src: string; box: Box; w: number; h: num
 }
 
 /** 9:16 mock-up of the stream layout made from the still frame (what the render will look like). */
-export function StreamMock({ src, st, srcAspect, width = 150 }: { src: string; st: StreamLayout; srcAspect: number; width?: number }) {
+export function StreamMock({ src, st, srcAspect, width = 150, game43 = false }: { src: string; st: StreamLayout; srcAspect: number; width?: number; game43?: boolean }) {
   const H = Math.round((width * 16) / 9);
   const camH = Math.round(H * st.cam_height);
-  const gameH = H - camH;
+  const gameH = game43 ? Math.min(H - camH, Math.round((width * 3) / 4)) : H - camH;
   if (!st.cam) return null;
   const cam = coverBox(st.cam, width / camH, srcAspect);
   const gw = Math.min(1, (width / gameH) / srcAspect);
   const gx0 = Math.min(Math.max(0, st.game_x - gw / 2), 1 - gw);
   const game: Box = [gx0, 0, gx0 + gw, 1];
   const tiles = [<CropTile key="c" src={src} box={cam} w={width} h={camH} />, <CropTile key="g" src={src} box={game} w={width} h={gameH} />];
+  if (game43)
+    // webcam on top, a 4:3 game picture under it, the bottom left free (the real picture follows your character)
+    return (
+      <div style={{ width, flexShrink: 0 }}>
+        <div style={{ width, height: H, borderRadius: 12, overflow: "hidden", border: "1px solid var(--border-strong)", background: "#000" }}>{tiles}</div>
+        <div className="tiny muted" style={{ marginTop: 4 }}>Gaming 4:3 (rough: the game picture follows your character)</div>
+      </div>
+    );
   return (
     <div style={{ width, height: H, borderRadius: 12, overflow: "hidden", border: "1px solid var(--border-strong)", background: "#000", flexShrink: 0 }}>
       {st.cam_top ? tiles : tiles.reverse()}
@@ -88,9 +96,11 @@ function BoxPicker({ src, box, onChange }: { src: string; box: Box | null; onCha
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   };
   return (
     <div ref={ref} onPointerDown={down} style={{ position: "relative", cursor: "crosshair", userSelect: "none", touchAction: "none", borderRadius: 8, overflow: "hidden", background: "#000" }}>
@@ -219,7 +229,7 @@ export function FramingDialog({ project, selected = [], onClose, onDone }: { pro
               <BoxPicker src={src} box={st.cam} onChange={(b) => setSt((s) => ({ ...s, cam: b }))} />
               <span className="tiny muted">Drag to draw a box around the webcam; drag the box to move it.</span>
             </div>
-            {st.cam ? <StreamMock src={src} st={st} srcAspect={srcAspect} /> : <div className="small muted" style={{ width: 150 }}>Mark the webcam to see the 9:16 preview.</div>}
+            {st.cam ? <StreamMock src={src} st={st} srcAspect={srcAspect} game43={layout === "game43"} /> : <div className="small muted" style={{ width: 150 }}>Mark the webcam to see the 9:16 preview.</div>}
           </div>
           {st.cam && (
             <div className="grid cols-2">

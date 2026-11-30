@@ -30,7 +30,7 @@ export default function NewCampaign() {
     api.logoTemplates().then(
       (list) => {
         setTemplates(list);
-        setPicked(list[0]?.id ?? ""); // the latest one, so nothing has to be set up again
+        // stays on "Start from scratch"; pick a template on purpose
       },
       (e: Error) => setError(e.message),
     );

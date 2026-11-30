@@ -52,15 +52,19 @@ SMALL = 0.25  # a person shorter than this (share of the frame's height) is prob
 _download_lock = threading.Lock()
 
 
-def ensure_model(folder: Path) -> Path | None:
-    """The detector file in ``folder``, downloading it once (36 MB, checksum verified). None if it can't
-    be had; callers then fall back to the simpler motion follow."""
-    import httpx
-
+def ensure_model(folder: Path, allow_download: bool = False) -> Path | None:
+    """The detector file in ``folder``, downloading it once (36 MB, checksum verified) only when
+    ``allow_download`` (the app's allow_model_downloads setting). None if it can't be had; callers then
+    fall back to the simpler motion follow."""
     path = folder / MODEL_NAME
     with _download_lock:
         if path.exists() and path.stat().st_size == MODEL_BYTES:
             return path
+        if not allow_download:
+            log.info("Character detector not available and model downloads are off; following motion instead")
+            return None
+        import httpx
+
         part = path.with_suffix(".part")
         try:
             folder.mkdir(parents=True, exist_ok=True)
@@ -111,8 +115,24 @@ class Box:
         return ix * iy / max(1e-9, self.w * self.h)
 
 
+_detectors: dict[tuple[str, int], "Detector"] = {}
+_detectors_lock = threading.Lock()
+
+
+def cached_detector(model: Path) -> "Detector":
+    """One loaded Detector per model file (loading the 36 MB net is slow); shared across calls."""
+    key = (str(model), model.stat().st_mtime_ns)
+    with _detectors_lock:
+        det = _detectors.get(key)
+        if det is None:
+            _detectors.clear()
+            det = _detectors[key] = Detector(model)
+        return det
+
+
 class Detector:
     def __init__(self, model: Path) -> None:
+        self._lock = threading.Lock()  # the cv2 net isn't safe to run from two threads at once
         self.net = cv2.dnn.readNetFromONNX(str(model))
         grids, strides = [], []
         for s in (8, 16, 32):
@@ -128,8 +148,9 @@ class Detector:
         small = cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), (max(1, round(w * r)), max(1, round(h * r))))
         pad = np.full((INPUT, INPUT, 3), 114, np.float32)
         pad[: small.shape[0], : small.shape[1]] = small
-        self.net.setInput(pad.transpose(2, 0, 1)[None])
-        out = self.net.forward()[0]
+        with self._lock:
+            self.net.setInput(pad.transpose(2, 0, 1)[None])
+            out = self.net.forward()[0]
         xy = (out[:, :2] + self.grid) * self.stride
         wh = np.exp(out[:, 2:4]) * self.stride
         scores = out[:, 4:5] * out[:, 5:]

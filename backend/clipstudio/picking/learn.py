@@ -87,8 +87,8 @@ def memory_block(db: Database, channel: str | None, campaign_id: str | None = No
         return ""
     ranges = _clip_ranges(db, channel)
     approved = {e["clip_id"] for e in ev if e["kind"] in ("approved", "posted")}
-    # "system" deletes (re-processing replacing old clips, duplicates removed by verify) judge nothing
-    rejected = {e["clip_id"] for e in ev if e["kind"] == "rejected" or (e["kind"] == "deleted" and e["actor"] != "system")} - approved
+    # only the user's own deletes judge a clip; "system" (re-processing, verify, project deleted) and "claude" (its own drops) do not
+    rejected = {e["clip_id"] for e in ev if e["kind"] == "rejected" or (e["kind"] == "deleted" and e["actor"] == "user")} - approved
     n_camp = 0
     if campaign_id:
         n_camp = (db.one("SELECT COUNT(DISTINCT e.clip_id) AS n FROM clip_events e JOIN projects p ON p.id = e.project_id WHERE p.campaign_id = ? AND e.kind IN ('approved','posted')", (campaign_id,)) or {}).get("n") or 0
