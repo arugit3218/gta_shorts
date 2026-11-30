@@ -659,7 +659,7 @@ tr.picked td { background: var(--accent-soft); }
 .hd-stage { display: flex; align-items: center; justify-content: center; min-height: 54px; border-radius: 6px; overflow: hidden; background: linear-gradient(135deg, #3d5a73, #7d6a5a); }
 .hd-stage img { width: 100%; display: block; }
 .hd-plain { color: #fff; font-weight: 700; }
-.hd-live { max-width: 420px; padding: 8px 0; }
+.hd-live { max-width: 420px; min-height: 140px; padding: 8px 0; }
 .hd-colour { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .hd-colour input { width: 34px; height: 28px; padding: 0; border: 1px solid var(--border-strong); border-radius: 6px; background: none; }
 .hand-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 22px; align-items: start; }

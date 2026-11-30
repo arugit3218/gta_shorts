@@ -330,12 +330,12 @@ def ensure_section(ctx: AppContext, project: dict, start: float, end: float, can
     return sec
 
 
-def _full_download(ctx: AppContext, project: dict, prog: Progress, cancel: CancelToken, stage: str) -> Path:
+def _full_download(ctx: AppContext, project: dict, prog: Progress | None, cancel: CancelToken, stage: str) -> Path:
     settings = ctx.settings.get()
     info = dl.inspect(project["source_url"], settings.max_download_height)
     need = info.get("estimated_bytes") or int((info["duration"] or 600) * 1.2 * MB)
     ensure_space(ctx.paths.downloads, need, int(settings.min_free_gb * GB), "the download")
-    src = dl.download(project["source_url"], ctx.paths.downloads, max_height=settings.max_download_height, on_progress=lambda p: prog.update(stage, p, f"{p * 100:.0f}% of the video downloaded"), cancel=cancel)
+    src = dl.download(project["source_url"], ctx.paths.downloads, max_height=settings.max_download_height, on_progress=(lambda p: prog.update(stage, p, f"{p * 100:.0f}% of the video downloaded")) if prog else None, cancel=cancel)
     vi = ff.probe(src)
     ctx.db.update("projects", project["id"], {"source_path": str(src), "source_owned": 1, "width": vi.width, "height": vi.height, "fps": vi.fps})
     return src
@@ -822,7 +822,17 @@ def media_for_clip(ctx: AppContext, project: dict, start: float, end: float, *, 
             if project.get("source_url"):
                 raise MediaError("The video for this part isn't downloaded yet. Render the clip to fetch it.")
             raise MediaError("Source video is missing (deleted or moved), so this clip can't be rendered.")
-        sec = ensure_section(ctx, project, start, end, cancel)
+        try:
+            sec = ensure_section(ctx, project, start, end, cancel)
+        except Cancelled:
+            raise
+        except Exception as e:  # some videos refuse section downloads: fetch the whole video once instead
+            cancel.check()
+            log.warning("Section download failed (%s); downloading the full video", e)
+            path = _full_download(ctx, project, None, cancel, "render")
+            full = ctx.db.one("SELECT * FROM projects WHERE id = ?", (project["id"],))
+            project.update(full)  # the caller goes on using this row
+            return path, 0.0, full["width"], full["height"], full["fps"] or 30.0
     return Path(sec["path"]), sec["start"], sec["width"], sec["height"], sec["fps"] or 30.0
 
 
@@ -932,6 +942,10 @@ def render_spec(ctx: AppContext, project: dict, clip: dict, *, cancel: CancelTok
         end_text=end_text,
         disclosure=disclosure,
         logo=logo,
+        detector_dir=ctx.paths.models,
+        # saved in the video's own time, like the logo boxes below; relative to the clip for the renderer
+        full_frame=[(max(0.0, x["t0"] - clip["start"]), x["t1"] - clip["start"]) for x in edit.get("full_frame") or [] if x["t1"] > clip["start"] and x["t0"] < clip["end"] and x["t1"] > x["t0"]],
+        caption_seam=not caption_style_for(ctx, clip, brief)[1],
         # the boxes are saved in the video's own time; the file may start later (a downloaded section)
         erase=[b | {k: (b[k] - offset if b.get(k) is not None else None) for k in ("t0", "t1")} for b in edit.get("erase") or []],
         blur_burned=feat["blur_burned"],
@@ -996,6 +1010,7 @@ def render_one(ctx: AppContext, project: dict, clip: dict, cancel: CancelToken, 
             "music_used": spec.music.name if spec.music else None,
             "output": f"{spec.out_size()[0]}x{spec.out_size()[1]}",
             "stream": res.stream,
+            "game_view": res.game,
             "polish_used": res.polish,
             "output_duration": res.out_duration or round(spec.duration, 3),
             # silence on purpose (original muted for an in-app sound, no music) isn't a problem

@@ -39,7 +39,7 @@ class Mode(str, Enum):
 
 
 AspectRatio = Literal["9:16", "1:1", "16:9"]
-Layout = Literal["auto", "center", "blur", "split", "stream"]
+Layout = Literal["auto", "center", "blur", "split", "stream", "game43"]
 DurationPreset = Literal["15-30", "30-45", "45-60", "60-90", "30-60"]
 
 DURATION_RANGES: dict[str, tuple[float, float]] = {
@@ -254,6 +254,11 @@ class Paths:
         p = self.project_dir(project_id) / "tmp"
         p.mkdir(exist_ok=True)
         return p
+
+    @property
+    def models(self) -> Path:
+        """Downloaded model files (the game character detector)."""
+        return self.home / "models"
 
     @property
     def downloads(self) -> Path:

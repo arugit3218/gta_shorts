@@ -9,7 +9,8 @@ type Box = [number, number, number, number];
 export const LAYOUT_OPTIONS: { key: Layout; label: string; desc: string }[] = [
   { key: "auto", label: "Auto (recommended)", desc: "Follows a big face; uses the stream layout when it finds a webcam overlay; otherwise fills the frame. No blurred bars." },
   { key: "center", label: "Fill (crop)", desc: "Fills the whole 9:16 frame by cropping the centre. Immersive; the sides of a 16:9 video are cut." },
-  { key: "stream", label: "Stream: webcam + gameplay", desc: "Webcam stacked on top, gameplay filling the rest. Mark the webcam once below (or let ClipStudio find it)." },
+  { key: "game43", label: "Gaming 4:3", desc: "Webcam on top (same size as Stream), then a 4:3 game picture that follows your character, with the bottom left free. Maps, phones and menus show the whole frame. No title unless you turn it on for a clip." },
+  { key: "stream", label: "Stream: webcam + gameplay", desc: "Webcam stacked on top, gameplay filling the rest and following your character. Mark the webcam once below (or let ClipStudio find it)." },
   { key: "blur", label: "Blurred fill", desc: "Whole frame visible, with blurred bars above and below. Use when nothing may be cropped." },
   { key: "split", label: "Split (2 people)", desc: "Two faces stacked top and bottom, for two-person podcasts." },
 ];
@@ -115,7 +116,8 @@ function BoxPicker({ src, box, onChange }: { src: string; box: Box | null; onCha
 export function FramingDialog({ project, selected = [], onClose, onDone }: { project: Project; selected?: string[]; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const saved = project.options.stream_layout;
-  const [layout, setLayout] = useState<Layout>(saved?.cam ? "stream" : ((project.options.layout as Layout | undefined) ?? "auto"));
+  const chosen = project.options.layout as Layout | undefined;
+  const [layout, setLayout] = useState<Layout>(chosen === "game43" ? chosen : saved?.cam ? "stream" : (chosen ?? "auto"));
   const [st, setSt] = useState<StreamLayout>({ ...DEFAULT_STREAM, ...(saved ?? {}) });
   const [t, setT] = useState<number | undefined>(undefined);
   const [frameV, setFrameV] = useState(0);
@@ -124,7 +126,7 @@ export function FramingDialog({ project, selected = [], onClose, onDone }: { pro
   const [busy, setBusy] = useState(false);
   const src = media.frame(project.id, t, frameV);
   const srcAspect = project.width && project.height ? project.width / project.height : 16 / 9;
-  const showStream = layout === "stream" || layout === "auto";
+  const showStream = layout === "stream" || layout === "game43" || layout === "auto";
 
   const detect = async () => {
     setDetecting(true);

@@ -60,11 +60,16 @@ def features(ctx: AppContext, project: dict, clip: dict, brief: Brief | None) ->
         sfx = "auto" if sfx else "off"
     hook_cfg = e.get("hook_overlay") or {}
     hook_on_default = brief.hook_overlay.enabled if brief else s.hook_overlay_default
-    hook_on = hook_cfg.get("enabled", opts.get("hook_overlay", hook_on_default))
+    if pick("layout", None) == "game43" and not hook_cfg:  # no title by itself there: only one set up on the clip
+        hook_on_default, opts = False, opts | {"hook_overlay": None}
+    hook_on = hook_cfg.get("enabled", opts.get("hook_overlay") if opts.get("hook_overlay") is not None else hook_on_default)
     camp_text = (brief.hook_overlay.text or "").strip() if brief else ""
     if camp_text:  # the campaign's own title text, unless this clip was given its own in the editor
         camp_text = camp_text.replace("{title}", clip.get("title") or "").strip()
-    hook_text = hook_cfg.get("text") or camp_text or clip.get("title") or clip.get("hook") or ""
+    title, line = clip.get("title") or "", clip.get("hook") or ""
+    # a clip's own choice wins: its source, else text typed for it, else the campaign's choice
+    source = hook_cfg.get("source") or ("custom" if hook_cfg.get("text") else None) or (brief.hook_overlay.source if brief else "") or ("custom" if camp_text else "title")
+    hook_text = {"title": title or line, "hook": line or title}.get(source) or hook_cfg.get("text") or camp_text or title or line
     hook_dur = brief.hook_overlay.duration if brief else 3.5
     design = hook_cfg.get("design") or (brief.hook_overlay.design.model_dump() if brief and brief.hook_overlay.design else None)
     if design and design.get("preset") == "classic":  # the older title styles
@@ -76,7 +81,7 @@ def features(ctx: AppContext, project: dict, clip: dict, brief: Brief | None) ->
         "sfx_cues": e.get("sfx_cues") or [],
         "blur_burned": pick("blur_burned", s.blur_burned_default),
         "voice_enhance": s.voice_enhance,
-        "hook_overlay": {"enabled": bool(hook_on), "text": hook_text if design else plain(hook_text), "duration": float(hook_cfg.get("duration", hook_dur)), "design": design},
+        "hook_overlay": {"enabled": bool(hook_on), "source": source, "text": hook_text if design else plain(hook_text), "duration": float(hook_cfg.get("duration", hook_dur)), "design": design},
         "captions": bool(e.get("captions", True)) and (brief is None or brief.captions),
         "logo": False,
         "disclosure": False,

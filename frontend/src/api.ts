@@ -36,7 +36,24 @@ import type {
   SkippedCandidate,
   ConnectorStatus,
   DirectorUsage,
+  HookSource,
+  DesignPatch,
 } from "./types";
+
+/** Settings to change on many clips at once; anything left out stays as each clip has it. */
+export interface BulkChange {
+  layout?: Layout;
+  aspect_ratio?: string;
+  output_height?: 720 | 1080;
+  recipe_id?: string;
+  caption_position?: number;
+  caption_position_auto?: boolean;
+  captions?: boolean;
+  hook_source?: HookSource | "campaign" | "none";
+  hook_design?: HookDesign;
+  design_patch?: DesignPatch;
+  edit?: Omit<Partial<ClipEdit>, "hook_overlay"> & { hook_overlay?: Partial<NonNullable<ClipEdit["hook_overlay"]>> };
+}
 
 export interface NewClip {
   start: number;
@@ -118,7 +135,7 @@ export const api = {
   importPath: (path: string, campaign_id?: string | null) => req<Project>("POST", "/projects/import-path", { path, campaign_id: campaign_id || null }),
   patchProject: (id: string, patch: { name?: string; campaign_id?: string; stream_layout?: StreamLayout; clear_stream_layout?: boolean }) => req<Project>("PATCH", `/projects/${id}`, patch),
   detectFacecam: (id: string) => req<{ cam: [number, number, number, number] | null; samples: number; found: boolean }>("POST", `/projects/${id}/detect-facecam`),
-  bulkClips: (id: string, body: { layout?: Layout; aspect_ratio?: string; output_height?: 720 | 1080; scope?: "all" | "approved" | "unrejected"; ids?: string[]; render?: boolean; recipe_id?: string; caption_position?: number; caption_position_auto?: boolean; captions?: boolean }) =>
+  bulkClips: (id: string, body: BulkChange & { scope?: "all" | "approved" | "unrejected"; ids?: string[]; render?: boolean }) =>
     req<{ updated: number; rendering: number }>("POST", `/projects/${id}/clips/bulk`, body),
   addClip: (id: string, body: NewClip) => req<Clip>("POST", `/projects/${id}/clips`, body),
   /** A finished frame (at time t) of a clip that isn't made yet. */

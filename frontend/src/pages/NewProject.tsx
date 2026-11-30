@@ -820,7 +820,7 @@ function Configure({
               </div>
               <span className="hint">
                 {LAYOUT_OPTIONS.find((o) => o.key === opts.layout)?.desc}
-                {opts.layout === "stream" ? " You can mark the webcam exactly later with Framing on the project page." : ""}
+                {opts.layout === "stream" || opts.layout === "game43" ? " You can mark the webcam exactly later with Framing on the project page." : ""}
               </span>
             </div>
             <div className="field">

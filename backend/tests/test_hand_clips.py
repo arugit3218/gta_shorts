@@ -119,3 +119,29 @@ def test_hook_preview_endpoints(client):  # noqa: F811
     r = client.get("/api/hook-preview", params={"text": "Watch *this*", "design": json.dumps(s["presets"][3]["design"])})
     assert r.status_code == 200 and Image.open(io.BytesIO(r.content)).width == 720
     assert client.get("/api/hook-preview", params={"design": '{"font": "nope"}'}).status_code == 422
+
+
+def test_render_downloads_the_full_video_when_a_section_fails(client, app_ctx, sample_video, monkeypatch):  # noqa: F811
+    import shutil
+
+    from clipstudio.cancel import NEVER
+    from clipstudio.errors import MediaError
+    from clipstudio.jobs import pipeline
+
+    p = upload(client, sample_video).json()
+    app_ctx.db.update("projects", p["id"], {"source_type": "url", "source_url": "https://example.com/v", "source_path": None})
+
+    def refuse(*a, **k):
+        raise MediaError("Couldn't access this video: ffmpeg exited with code 251")
+
+    def fetch(url, dest_dir, **k):
+        return shutil.copy(sample_video, dest_dir / "full.mp4") and dest_dir / "full.mp4"
+
+    monkeypatch.setattr(pipeline.dl, "download_section", refuse)
+    monkeypatch.setattr(pipeline.dl, "inspect", lambda *a, **k: {"duration": 60, "estimated_bytes": 1000})
+    monkeypatch.setattr(pipeline.dl, "download", fetch)
+    row = app_ctx.db.one("SELECT * FROM projects WHERE id = ?", (p["id"],))
+    path, offset, width, height, _ = pipeline.media_for_clip(app_ctx, row, 1.0, 8.0, cancel=NEVER)
+    assert path.name == "full.mp4" and offset == 0.0 and width > 0 and height > 0
+    assert row["source_path"] == str(path)
+    assert app_ctx.db.one("SELECT source_path FROM projects WHERE id = ?", (p["id"],))["source_path"] == str(path)

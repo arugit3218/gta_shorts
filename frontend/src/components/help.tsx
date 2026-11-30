@@ -27,8 +27,8 @@ export const HELP: Record<string, { title: string; body: string }> = {
     body: "ClipStudio can add quiet background music and small effects (whoosh, pop) to make clips livelier. Many brands forbid this, e.g. music campaigns where only their song may play. “No” turns them off for every clip in the campaign.",
   },
   hook_title: {
-    title: "Title text at the start",
-    body: "A short line like “Nobody expected this” shown at the top for the first few seconds. It tells viewers why to keep watching and usually raises watch time. It's written for each clip and editable in the clip editor.",
+    title: "Title text on the video",
+    body: "A short line like “Nobody expected this” shown at the top. It tells viewers why to keep watching and usually raises watch time. By default each clip shows its own title; you can change any clip's text in the editor.",
   },
   platforms: {
     title: "Where you'll post",

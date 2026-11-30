@@ -95,7 +95,7 @@ export interface MontageOptions {
 }
 
 export type AspectRatio = "9:16" | "1:1" | "16:9";
-export type Layout = "auto" | "center" | "blur" | "split" | "stream";
+export type Layout = "auto" | "center" | "blur" | "split" | "stream" | "game43";
 
 export interface StreamLayout {
   cam: [number, number, number, number] | null;
@@ -169,6 +169,8 @@ export interface ClipAnalysis {
   music_used?: string | null;
   output?: string;
   stream?: StreamLayout | null;
+  /** gaming framing: share of the clip following the character / centred / whole frame, and how often cut off */
+  game_view?: { samples: number; followed?: number; centred?: number; full?: number; cut_off?: number } | null;
 }
 
 export type SfxType = "pop" | "whoosh" | "hit" | "riser" | "ding";
@@ -185,7 +187,7 @@ export interface HookDesign {
   color: string;
   accent: string;
   accent_box: boolean;
-  box: "none" | "lines" | "card" | "bar";
+  box: "none" | "lines" | "card" | "bar" | "marker";
   box_color: string;
   box_opacity: number;
   outline: number;
@@ -194,7 +196,29 @@ export interface HookDesign {
   uppercase: boolean;
   y: number | null; // null = placed clear of the logo
   whole_clip: boolean;
+  // title lines: used line by line ("|" in the text starts a new line)
+  line_colors: string[];
+  line_boxes: string[];
+  line_scale: number[];
+  align: "center" | "left";
+  tilt: number;
+  gradient: string | null;
+  effect: "none" | "glow" | "block";
+  kicker: string;
+  number_pop: boolean;
 }
+
+/** Parts of a title's look changed on many clips; y: null = automatic placement. */
+export interface DesignPatch {
+  size?: number;
+  font?: string;
+  uppercase?: boolean;
+  y?: number | null;
+  whole_clip?: boolean;
+}
+
+/** What a title says: the clip's title (Claude's, when Claude picked it), its hook line, or your own text. */
+export type HookSource = "title" | "hook" | "custom";
 
 export interface HookStyles {
   presets: { key: string; label: string; hint: string; design: HookDesign }[];
@@ -214,6 +238,7 @@ export interface EraseBox {
 
 export interface HookOverlay {
   enabled: boolean;
+  source?: HookSource | "";
   text: string;
   duration: number;
   design?: HookDesign | null;
@@ -302,8 +327,10 @@ export interface ClipEdit {
   sfx?: "auto" | "off" | "custom";
   sfx_cues?: SfxCue[];
   blur_burned?: "auto" | "off";
-  hook_overlay?: { enabled: boolean; text?: string | null; duration: number; style?: HookStyle | null; design?: HookDesign | null };
+  hook_overlay?: { enabled: boolean; source?: HookSource | null; text?: string | null; duration: number; style?: HookStyle | null; design?: HookDesign | null };
   erase?: EraseBox[];
+  /** gaming framing: stretches (video seconds) that show the whole game frame */
+  full_frame?: { t0: number; t1: number }[];
   end_text?: Partial<EndTextSpec>;
   polish?: Partial<Polish>;
   logo?: boolean;
@@ -583,7 +610,7 @@ export interface Brief {
   sounds: SoundSpec[];
   sound_rule: { mode: "none" | "in_app" | "burn"; min_volume: number; original_volume: number };
   disclosure: { text: string; on_screen: boolean; in_caption: boolean; corner: Corner };
-  hook_overlay: { enabled: boolean; duration: number; text: string; design?: HookDesign | null };
+  hook_overlay: { enabled: boolean; duration: number; text: string; source?: HookSource | ""; design?: HookDesign | null };
   clip_choice?: "" | "hand" | "auto";
   end_text: EndTextSpec;
   allow_music: boolean;

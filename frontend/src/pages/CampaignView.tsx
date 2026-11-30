@@ -3,7 +3,7 @@ import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react
 import { api, media } from "../api";
 import { LinesEditor, ListEditor, TYPE_LABEL, useSafeZones } from "../components/campaign";
 import { HelpTip } from "../components/help";
-import { HOOK_TEMPLATES, HookStylePicker } from "../components/polish";
+import { HOOK_TEMPLATES, HookStylePicker, END_TEMPLATES } from "../components/polish";
 import { PostQueue, PostedBadge } from "../components/posting";
 import { Icon } from "../components/Icon";
 import { CoverageStatus, LogoPlacer, captionLogoOverlap } from "../components/logoPlacer";
@@ -12,7 +12,7 @@ import { IntensityPicker, MiniPhone, StylePicker, campaignOptions, describeStyle
 import { Alert, Bar, Modal, Spinner, StatusBadge, attempt, plural, useDialogs, useToast } from "../components/ui";
 import { fmtCount, fmtDuration } from "../format";
 import { usePoll } from "../hooks";
-import type { Brief, Campaign, Platform } from "../types";
+import type { Brief, Campaign, Platform, HookSource } from "../types";
 import { byHand } from "../types";
 import { HookDesigner, isClassic } from "../components/hookDesigner";
 
@@ -761,7 +761,7 @@ function AddVideos({ camp, onServer, goTab, dirty, onSave, onAdded }: { camp: Ca
             ["Framing", framingLabel],
             ["Captions", `${captionLabel}${saved.caption_position != null ? ` · ${Math.round(saved.caption_position * 100)}% down` : ""}${saved.logo.mode !== "none" ? ", kept clear of the logo" : ""}`],
             ["End text", saved.end_text.enabled && saved.end_text.text.trim() ? `“${saved.end_text.text}” for the last ${saved.end_text.duration}s` : "off"],
-            ["Title text", saved.type === "music" || !saved.hook_overlay.enabled ? "off" : saved.hook_overlay.text ? `“${saved.hook_overlay.text}” on every clip` : byHand(saved) ? "yours for each clip" : "written for each clip"],
+            ["Title text", saved.type === "music" || !saved.hook_overlay.enabled ? "off" : titleSource(saved) === "custom" ? `“${saved.hook_overlay.text}” on every clip` : byHand(saved) ? "yours for each clip" : titleSource(saved) === "title" ? "each clip's title (Claude's, when it picks)" : "each clip's hook line"],
             ["Logo", saved.logo.mode === "none" ? "none" : saved.logo.has_file ? (saved.logo.mode === "template" ? "brand's template file" : "placed as set on Requirements") : "missing"],
             ["Caption", [saved.disclosure.in_caption && saved.disclosure.text, saved.required_caption_text && "required text"].filter(Boolean).join(" + ") || "hook + hashtags"],
           ]}
@@ -1058,7 +1058,7 @@ function RequirementsTab({ camp, b, set, setSub, onServer }: { camp: Campaign; b
             <span className="explain">{byHand(b) ? "You choose each clip's length; these limits are only checked. Leave empty for no limit." : "Clips are found and cut to fit. Leave empty for no limit."}</span>
           </div>
         </section>
-        {!music && <TextOnVideoCard b={b} set={set} setSub={setSub} lookY={lookY} />}
+        {!music && <TextOnVideoCard b={b} set={set} setSub={setSub} lookY={lookY} backdrop={frameOf(camp)} />}
         <SoundCard camp={camp} b={b} set={set} setSub={setSub} onServer={onServer} />
         <section className="card">
           <div className="card-head">
@@ -1150,10 +1150,9 @@ function RequirementsTab({ camp, b, set, setSub, onServer }: { camp: Campaign; b
   );
 }
 
-const END_TEMPLATES = ["Follow for part 2", "Link in bio", "Watch the full stream", "Download now"];
 
 /** Captions position, title text and end text: everything written on the video, in one place. */
-function TextOnVideoCard({ b, set, setSub, lookY }: { b: Brief; set: SetFn; setSub: SetSubFn; lookY: number }) {
+function TextOnVideoCard({ b, set, setSub, lookY, backdrop }: { b: Brief; set: SetFn; setSub: SetSubFn; lookY: number; backdrop?: string }) {
   const custom = b.captions && b.caption_position != null;
   const e = b.end_text;
   return (
@@ -1204,9 +1203,9 @@ function TextOnVideoCard({ b, set, setSub, lookY }: { b: Brief; set: SetFn; setS
         <div className="q-row">
           <div className="q">
             <b>
-              Title text for the first few seconds? <HelpTip topic="hook_title" />
+              Title text on the video? <HelpTip topic="hook_title" />
             </b>
-            <span>A short hook like “Nobody expected this” at the top. Helps people keep watching.</span>
+            <span>A short title like “Nobody expected this” at the top. Title-line looks stay for the whole clip; simple looks show for the first few seconds.</span>
           </div>
           <div className="seg">
             <button className={b.hook_overlay.enabled ? "active" : ""} onClick={() => setSub("hook_overlay", { enabled: true })}>
@@ -1222,7 +1221,13 @@ function TextOnVideoCard({ b, set, setSub, lookY }: { b: Brief; set: SetFn; setS
             <TitleTextChoice b={b} setSub={setSub} />
             <div className="field" style={{ paddingBottom: 12 }}>
               <span className="label-text">Title text style</span>
-              <HookDesigner value={b.hook_overlay.design} onChange={(design) => setSub("hook_overlay", { design })} sample={b.hook_overlay.text.replace("{title}", "this moment")} allowClassic />
+              <HookDesigner
+                value={b.hook_overlay.design}
+                onChange={(design) => setSub("hook_overlay", { design })}
+                sample={titleSource(b) === "custom" ? b.hook_overlay.text.replace("{title}", "this moment") : "He steals the whole *safe*"}
+                allowClassic
+                backdrop={backdrop}
+              />
             </div>
             {(isClassic(b.hook_overlay.design) || !b.hook_overlay.design?.whole_clip) && (
               <div className="field" style={{ paddingBottom: 12 }}>
@@ -1287,36 +1292,48 @@ function TextOnVideoCard({ b, set, setSub, lookY }: { b: Brief; set: SetFn; setS
   );
 }
 
-/** Title text: written per clip from what's said, or the campaign's own words on every clip. */
+/** What the title says: the campaign's choice, or (older campaigns) its own text when it has some. */
+function titleSource(b: Brief): HookSource {
+  return b.hook_overlay.source || (b.hook_overlay.text ? "custom" : "title");
+}
+
+/** A still from one of the campaign's videos, to preview title styles on. */
+function frameOf(camp: Campaign): string | undefined {
+  const p = camp.project_list?.find((x) => x.source_type !== "montage" && x.video_mode !== "missing");
+  return p ? media.frame(p.id) : undefined;
+}
+
+const TITLE_SOURCES: [HookSource, string, string][] = [
+  ["title", "The clip's title", "Each clip shows its own title: Claude's when Claude picks the clips."],
+  ["hook", "The hook line", "Each clip shows its opening hook line."],
+  ["custom", "My text on every clip", "{title} is replaced by each clip's title."],
+];
+
+/** Title text: each clip's title or hook line, or the campaign's own words on every clip. */
 function TitleTextChoice({ b, setSub }: { b: Brief; setSub: SetSubFn }) {
-  const own = b.hook_overlay.text !== "";
+  const source = titleSource(b);
   return (
     <div className="title-choice stack sm">
       <div className="seg">
-        <button className={!own ? "active" : ""} onClick={() => setSub("hook_overlay", { text: "" })}>
-          Write it for each clip
-        </button>
-        <button className={own ? "active" : ""} onClick={() => setSub("hook_overlay", { text: b.hook_overlay.text || "Wait for it…" })}>
-          Use my text on every clip
-        </button>
+        {TITLE_SOURCES.map(([k, l]) => (
+          <button key={k} className={source === k ? "active" : ""} onClick={() => setSub("hook_overlay", k === "custom" ? { source: k, text: b.hook_overlay.text || "Wait for it…" } : { source: k })}>
+            {l}
+          </button>
+        ))}
       </div>
-      {!own ? (
-        <span className="hint">Each clip gets its own title from what's said in it. You can still change any clip's title in the editor.</span>
-      ) : (
+      {source === "custom" && (
         <>
-          <input className="input" value={b.hook_overlay.text} maxLength={120} aria-label="Title text" placeholder="e.g. Nobody expected this" onChange={(e) => setSub("hook_overlay", { text: e.target.value })} />
+          <input className="input" value={b.hook_overlay.text} maxLength={120} aria-label="Title text" placeholder="e.g. Nobody expected this" onChange={(e) => setSub("hook_overlay", { source: "custom", text: e.target.value })} />
           <div className="chips">
             {HOOK_TEMPLATES.map((t) => (
-              <button key={t} type="button" className={`chip-btn ${b.hook_overlay.text === t ? "on" : ""}`} onClick={() => setSub("hook_overlay", { text: t })}>
+              <button key={t} type="button" className={`chip-btn ${b.hook_overlay.text === t ? "on" : ""}`} onClick={() => setSub("hook_overlay", { source: "custom", text: t })}>
                 {t}
               </button>
             ))}
           </div>
-          <span className="hint">
-            <code>{"{title}"}</code> is replaced by each clip's title. A title typed in the editor for one clip still wins for that clip.
-          </span>
         </>
       )}
+      <span className="hint">{TITLE_SOURCES.find(([k]) => k === source)![2]} A title typed in the editor for one clip still wins for that clip.</span>
     </div>
   );
 }

@@ -224,7 +224,7 @@ export function HandClipper({ project: p, clips, onAdded, onReprocess }: { proje
             <details>
               <summary className="small">Hook style{design ? " (changed for your next clips)" : " (the campaign's)"}</summary>
               <div style={{ marginTop: 10 }}>
-                <HookDesigner value={shown} onChange={setDesign} sample={hook} allowClassic />
+                <HookDesigner value={shown} onChange={setDesign} sample={hook} allowClassic backdrop={media.frame(p.id)} />
                 {design && (
                   <button className="link-btn small" onClick={() => setDesign(null)}>
                     Back to the campaign's style

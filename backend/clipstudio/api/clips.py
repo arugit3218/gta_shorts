@@ -28,7 +28,7 @@ from ..media.render import render_preview_frame
 from ..storage import GB, MB, ensure_space
 from ..transcription.types import Transcript
 from .deps import ctx, get_clip, get_project, worker
-from .schemas import ClipPatch, PostMark, PreviewFrame
+from .schemas import ClipEdit, ClipPatch, PostMark, PreviewFrame
 from .sources import AUDIO_EXTS, safe_filename
 
 router = APIRouter(prefix="/api", tags=["clips"])
@@ -105,6 +105,39 @@ def clip_words_api(clip_id: str, context: float = Query(15.0, ge=0, le=120), c: 
     return {"start": clip["start"], "end": clip["end"], "words": words, "context_words": around, "edited": bool(clip["edit"].get("caption_words")), "source_duration": project["duration"], "source_offset": offset, "source_range": [lo_lim, hi_lim]}
 
 
+def merge_edit(old: dict, changes: ClipEdit, *, stack_captions: bool = False) -> dict:
+    """A clip's stored edit with ``changes`` on top. Only what is set changes anything.
+
+    The editor sends a clip's whole caption look, which replaces what's stored. A change to many clips at once
+    (``stack_captions``) adds to each clip's own caption settings, and picking a look keeps their position."""
+    edit = dict(old)
+    e = changes.model_dump(exclude_none=True)
+    if changes.erase is not None:
+        e["erase"] = [b.model_dump() for b in changes.erase]
+    if "caption_preset" in e and e["caption_preset"] not in PRESETS:
+        raise InvalidInput("Unknown caption preset")
+    if "caption_style" in e:
+        e["caption_style"] = {k: v for k, v in e["caption_style"].items() if v is not None}
+    if stack_captions and ("caption_style" in e or "caption_preset" in e):
+        own = edit.get("caption_style") or {}
+        if "caption_preset" in e:
+            own = {k: v for k, v in own.items() if k == "position"}
+            edit.pop("caption_style", None)
+        if style := own | e.pop("caption_style", {}):
+            e["caption_style"] = style
+    if "post" in e:
+        e["post"] = {k: v for k, v in (edit.get("post") or {}).items()} | {k: v for k, v in e["post"].items() if v is not None}
+        e["post"] = {k: v for k, v in e["post"].items() if v}
+    for k in ("polish", "hook_overlay", "end_text"):
+        if k in e:
+            e[k] = (edit.get(k) or {}) | {x: v for x, v in e[k].items() if v is not None}
+    if "music" in e and e["music"] != "upload" and edit.get("music_path"):
+        Path(edit.pop("music_path")).unlink(missing_ok=True)
+    if "caption_preset" in e and "caption_style" not in e:
+        edit.pop("caption_style", None)  # picking a preset resets custom overrides
+    return edit | e
+
+
 @router.patch("/clips/{clip_id}")
 def patch_clip(clip_id: str, body: ClipPatch, c: AppContext = Depends(ctx)):
     clip = get_clip(c, clip_id)
@@ -129,27 +162,7 @@ def patch_clip(clip_id: str, body: ClipPatch, c: AppContext = Depends(ctx)):
         upd["start"], upd["end"] = round(start, 3), round(end, 3)
     edit = dict(clip["edit"])
     if body.edit is not None:
-        e = body.edit.model_dump(exclude_none=True)
-        if body.edit.erase is not None:
-            e["erase"] = [b.model_dump() for b in body.edit.erase]
-        if "caption_preset" in e and e["caption_preset"] not in PRESETS:
-            raise InvalidInput("Unknown caption preset")
-        if "caption_style" in e:
-            e["caption_style"] = {k: v for k, v in e["caption_style"].items() if v is not None}
-        if "post" in e:
-            e["post"] = {k: v for k, v in (edit.get("post") or {}).items()} | {k: v for k, v in e["post"].items() if v is not None}
-            e["post"] = {k: v for k, v in e["post"].items() if v}
-        if "polish" in e:
-            e["polish"] = (edit.get("polish") or {}) | {k: v for k, v in e["polish"].items() if v is not None}
-        if "hook_overlay" in e:
-            e["hook_overlay"] = (edit.get("hook_overlay") or {}) | {k: v for k, v in e["hook_overlay"].items() if v is not None}
-        if "end_text" in e:
-            e["end_text"] = (edit.get("end_text") or {}) | {k: v for k, v in e["end_text"].items() if v is not None}
-        if "music" in e and e["music"] != "upload" and edit.get("music_path"):
-            Path(edit.pop("music_path")).unlink(missing_ok=True)
-        if "caption_preset" in e and "caption_style" not in e:
-            edit.pop("caption_style", None)  # picking a preset resets custom overrides
-        edit |= e
+        edit = merge_edit(edit, body.edit)
     if body.reset_captions:
         edit.pop("caption_words", None)
     if body.caption_words is not None:
@@ -369,7 +382,7 @@ def hook_styles():
 
 
 @router.get("/hook-preview")
-def hook_preview(text: str = Query("Wait for the *ending* 😳", max_length=160), design: str = Query("{}", max_length=1500)):
+def hook_preview(text: str = Query("Wait for the *ending* 😳", max_length=160), design: str = Query("{}", max_length=3000)):
     """The hook alone, drawn exactly as it will be on a 9:16 video."""
     try:
         d = HookDesign.model_validate_json(design)

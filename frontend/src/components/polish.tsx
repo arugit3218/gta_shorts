@@ -27,6 +27,9 @@ export const HOOK_STYLES: { key: HookStyle; label: string; fg: string; bg: strin
   { key: "outline", label: "Clean outline", fg: "#fff", bg: "#000", boxed: false },
 ];
 
+/** Ready-made words for the text at the end of a clip. */
+export const END_TEMPLATES = ["Follow for part 2", "Link in bio", "Watch the full stream", "Download now"];
+
 /** Hook text templates: {title} is replaced with the clip's title. */
 export const HOOK_TEMPLATES = [
   "Wait for it…",
@@ -57,7 +60,7 @@ const ROWS: { key: keyof Polish; label: string; hint: string; opts: Opt<string>[
   {
     key: "zoom",
     label: "Punch-in zooms",
-    hint: "Zooms in on strong words and every other jump cut (hides the cut). Not used on split/stream layouts.",
+    hint: "Zooms in on strong words and every other jump cut (hides the cut). Not used on split, stream or gaming layouts.",
     opts: [
       { v: "off", l: "Off" },
       { v: "subtle", l: "Subtle" },

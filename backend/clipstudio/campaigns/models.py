@@ -65,11 +65,16 @@ class Disclosure(BaseModel):
     corner: Corner = "top_left"
 
 
+HookSource = Literal["", "title", "hook", "custom"]
+
+
 class HookOverlay(BaseModel):
     enabled: bool = True
     duration: float = Field(3.5, ge=1, le=10)
-    # "" = written per clip from what's said; otherwise this text on every clip ({title} = the clip's title)
-    text: str = Field("", max_length=120)
+    # what the title says: "title" = the clip's title (Claude's, when Claude picked it), "hook" = its hook
+    # line, "custom" = ``text`` below. "" = custom when ``text`` is written, otherwise the clip's title.
+    source: HookSource = ""
+    text: str = Field("", max_length=120)  # custom text on every clip ({title} = the clip's title)
     design: HookDesign | None = None  # font and look chosen in the hook designer; None = the classic styles
 
 
@@ -134,7 +139,7 @@ class Brief(BaseModel):
     # usual way: by hand for logo campaigns, automatic for the others.
     clip_choice: Literal["", "hand", "auto"] = ""
     # optional overrides of the style's framing and caption look ("" = what the style uses)
-    layout: Literal["", "auto", "center", "blur", "split", "stream"] = ""
+    layout: Literal["", "auto", "center", "blur", "split", "stream", "game43"] = ""
     caption_preset: str = Field("", max_length=40)
     captions: bool = True  # False = no captions on any of this campaign's videos
     # where captions sit for every clip (centre, fraction of the height); None = the caption look's own spot
