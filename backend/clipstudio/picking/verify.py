@@ -14,6 +14,7 @@ from .learn import record_ctx
 from .proposers import overlap_frac
 
 GROUNDING_PAD = 5.0
+BORROW_MIN = 0.6  # share of a hook's content words that must come from one outside sentence
 DUPLICATE_IN_PROJECT = 0.5
 # Checks that can only be settled at render or export, that depend on the campaign's own setup (not on
 # which moment was picked), or that this stage checks itself. They never block a pick.
@@ -58,6 +59,28 @@ def ungrounded(title: str, hook: str, said: str) -> set[str]:
     return {n for n in numbers_in(f"{title} {hook}") if n not in have}
 
 
+def borrowed_line(hook: str, sentences, t0: float, t1: float) -> int | None:
+    """The sentence a hook quotes when that sentence is said outside the clip and nothing inside matches it.
+
+    Catches a hook taken from the neighbouring moment of a compilation. Short or generic hooks (fewer than
+    two content words) are never flagged."""
+    from ..analysis.lexicon import content_tokens
+
+    want = set(content_tokens(hook or ""))
+    if len(want) < 2 or not sentences:
+        return None
+    best_in, best_out, out_k = 0.0, 0.0, None
+    for k, x in enumerate(sentences):
+        shared = want & set(content_tokens(x.text))
+        score = len(shared) / len(want) if len(shared) >= 2 else 0.0
+        mid = (x.start + x.end) / 2
+        if t0 - 0.5 <= mid <= t1 + 0.5:
+            best_in = max(best_in, score)
+        elif score > best_out:
+            best_out, out_k = score, k
+    return out_k if best_out >= BORROW_MIN and best_in < best_out / 2 else None
+
+
 def _said(words, t0: float, t1: float) -> str:
     return " ".join(w.w for w in words if w.e > t0 and w.s < t1)
 
@@ -83,6 +106,9 @@ def verify(ctx, project: dict, clips: list[dict], *, transcript=None, dur_range:
     res = VerifyResult()
     t = transcript or load_transcript(ctx, project["id"])
     words = t.words if t else []
+    from ..analysis.segmentation import normalise_sentences
+
+    sentences = normalise_sentences(t) if t else []
     camp, brief = campaign_brief(ctx, project)
     lo = brief.min_duration if brief and brief.min_duration else (dur_range[0] if dur_range else None)
     hi = brief.max_duration if brief and brief.max_duration else (dur_range[1] if dur_range else None)
@@ -124,6 +150,9 @@ def verify(ctx, project: dict, clips: list[dict], *, transcript=None, dur_range:
         bad = ungrounded(c.get("title") or "", c.get("hook") or "", _said(words, c["start"], c["end"] + GROUNDING_PAD))
         if bad:
             problems.append((f"the title or hook says {', '.join(sorted(bad))}, which isn't said in the clip", "retitle"))
+        k = borrowed_line(c.get("hook") or "", sentences, c["start"], c["end"])
+        if k is not None:
+            problems.append((f"the hook quotes S{k} ({sentences[k].start // 60:.0f}:{sentences[k].start % 60:02.0f}), which is said outside the clip", "retitle"))
         cl = (c.get("analysis") or {}).get("claude") or {}
         if cl.get("code") == "needs_context" and not cl.get("extended"):
             problems.append(("Claude said the start needs earlier context, and it wasn't extended", "s1"))

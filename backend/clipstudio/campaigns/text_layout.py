@@ -99,7 +99,7 @@ def place(center: float, height: float, blocks: list[Band]) -> tuple[float, bool
     return (round(best, 3), True) if best is not None else (center, False)
 
 
-def layout(*, logo: dict | None, caption_style, caption_set_by_clip: bool, captions_on: bool, hook_text: str | None, end_text: str | None = None, end_y: float = 0.45) -> dict:
+def layout(*, logo: dict | None, caption_style, caption_set_by_clip: bool, captions_on: bool, hook_text: str | None, end_text: str | None = None, end_y: float = 0.45, hook_height: float | None = None, hook_y: float | None = None) -> dict:
     """Effective vertical positions for captions, title text and end text around the logo."""
     mask = logo_mask(logo)
     cap_blocks = blocked_rows(mask, 0.2, 0.8)
@@ -117,10 +117,11 @@ def layout(*, logo: dict | None, caption_style, caption_set_by_clip: bool, capti
     out["caption_logo_overlap"] = round(overlap(cap_y, cap_h, cap_blocks), 3) if captions_on else 0.0
     cap_band = [(cap_y - cap_h / 2, cap_y + cap_h / 2)] if captions_on else []
 
-    hook_y = 0.2
-    if hook_text:
-        hook_y, out["hook_moved"] = place(hook_y, title_height(hook_text), txt_blocks + cap_band)
-    out["hook_y"] = hook_y
+    # a designed hook brings its own measured height; a height the user chose for it is kept as it is
+    title_y = 0.2 if hook_y is None else hook_y
+    if hook_text and hook_y is None:
+        title_y, out["hook_moved"] = place(title_y, hook_height or title_height(hook_text), txt_blocks + cap_band)
+    out["hook_y"] = title_y
 
     if end_text:
         ey, out["end_moved"] = place(end_y, title_height(end_text), txt_blocks + cap_band)

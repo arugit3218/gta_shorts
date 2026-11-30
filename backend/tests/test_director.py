@@ -20,7 +20,7 @@ def _keep(cid, **kw):
 
 def test_registry_and_schemas():
     reg = registry()
-    assert reg["protocol"] == 1 and len(reg["tools"]) == 9 and 150 < len(reg["instructions"].split()) < 300
+    assert reg["protocol"] == 1 and len(reg["tools"]) == 10 and 150 < len(reg["instructions"].split()) < 300
     for t in TOOLS:
         assert t.schema["type"] == "object" and t.description.count("\n") <= 1 and len(t.description) < 200
     assert validate("save_verdicts", {"video": "p", "verdicts": [{"card": "C1", "v": "drop", "code": "weak"}], "done": True}) == []
@@ -201,7 +201,7 @@ def test_picks_windows_search_and_edit(dclient, dctx):  # noqa: F811
     clip = dctx.db.one("SELECT * FROM clips WHERE project_id = 'p_test'")
     e = call(dclient, "edit_clip", {"clip": clip["id"], "video": "p_test", "change": {"start": "-1", "title": "New name"}})
     after = dctx.db.one("SELECT * FROM clips WHERE id = ?", (clip["id"],))
-    assert after["start"] < clip["start"] and after["title"] == "New name"
+    assert after["start"] < clip["start"] and after["title"] == "New name", e["text"]
     assert "Error" in call(dclient, "save_verdicts", {"video": "p_test", "picks": [{"s0": 99999, "s1": 100000}]})["text"] or True
     bad = call(dclient, "save_verdicts", {"video": "p_test", "picks": [{"s0": 99999, "s1": 100000}]})["data"]
     assert bad["rejected"][0]["reason"].startswith("sentence range outside")

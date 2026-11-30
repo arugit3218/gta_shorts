@@ -23,6 +23,14 @@ def make_transcript(sentences: list[str], wps: float = 2.8, gap: float = 0.3) ->
     return Transcript(model="test", language="en", duration=t + 1, words=words, sentences=sents)
 
 
+@pytest.fixture(autouse=True)
+def no_detector_download(monkeypatch):
+    """Tests never fetch the character detector; the ones that need tracking hand in their own."""
+    from clipstudio.media import gametrack
+
+    monkeypatch.setattr(gametrack, "ensure_model", lambda folder: None)
+
+
 @pytest.fixture
 def transcript_factory():
     return make_transcript

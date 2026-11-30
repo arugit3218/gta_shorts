@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..config import AspectRatio, DurationPreset, Layout
+from ..media.hooks import FontKey, HookDesign
 
 
 class CaptionStyleOverrides(BaseModel):
@@ -123,20 +124,21 @@ class ProjectPatch(BaseModel):
     clear_stream_layout: bool = False
 
 
-class BulkClipEdit(BaseModel):
-    """Apply framing/format to many clips at once and (optionally) re-render them."""
+class FullFrame(BaseModel):
+    t0: float = Field(ge=0)
+    t1: float = Field(ge=0)
 
-    layout: Layout | None = None
-    aspect_ratio: AspectRatio | None = None
-    output_height: Literal[720, 1080] | None = None
-    scope: Literal["all", "approved", "unrejected"] = "unrejected"
-    ids: list[str] | None = Field(None, max_length=500)  # only these clips (overrides scope)
-    render: bool = True
-    recipe_id: str | None = Field(None, max_length=40)  # apply a saved recipe's look to every clip
-    caption_position: float | None = Field(None, ge=0.1, le=0.92)  # where captions sit (centre, fraction of height)
-    caption_position_auto: bool = False  # drop the clips' own caption position: back to the campaign / look, clear of the logo
-    captions: bool | None = None  # turn captions off (False) or back on (True) for these clips
 
+class EraseBox(BaseModel):
+    """An existing logo or watermark to take out of the source picture (fractions of the source frame)."""
+
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    w: float = Field(gt=0.004, le=1)
+    h: float = Field(gt=0.004, le=1)
+    mode: Literal["fill", "blur"] = "fill"
+    t0: float | None = Field(None, ge=0)  # only from / until this time of the video (None = the whole clip)
+    t1: float | None = Field(None, ge=0)
 
 
 class ManualClip(BaseModel):
@@ -145,6 +147,13 @@ class ManualClip(BaseModel):
     title: str | None = Field(None, max_length=200)
     snap: bool = True
     render: bool = True
+    hook: str | None = Field(None, max_length=160)  # the hook title; empty = written from what's said
+    hook_design: HookDesign | None = None
+    erase: list[EraseBox] = Field(default_factory=list, max_length=8)
+
+
+class ClipPreview(ManualClip):
+    t: float = Field(ge=0)  # the moment of the video to show
 
 
 class AiPicks(BaseModel):
@@ -167,9 +176,11 @@ class CaptionWord(BaseModel):
 class HookOverlayEdit(BaseModel):
     # every field optional: only what the user changed is stored, the rest follows the campaign / defaults
     enabled: bool | None = None
+    source: Literal["title", "hook", "custom"] | None = None  # the clip's title, its hook line, or ``text``
     text: str | None = Field(None, max_length=160)
     duration: float | None = Field(None, ge=1, le=10)
     style: Literal["box", "dark", "yellow", "banner", "bold", "outline"] | None = None
+    design: HookDesign | None = None
 
 
 class EndTextEdit(BaseModel):
@@ -206,6 +217,9 @@ class ClipEdit(BaseModel):
     blur_burned: Literal["auto", "off"] | None = None
     hook_overlay: HookOverlayEdit | None = None
     end_text: EndTextEdit | None = None
+    erase: list[EraseBox] | None = Field(None, max_length=8)
+    # gaming layouts: stretches (source seconds) where the whole game frame is shown instead of following
+    full_frame: list[FullFrame] | None = Field(None, max_length=20)
     logo: bool | None = None
     disclosure: bool | None = None
     sound_id: str | None = Field(None, max_length=40)
@@ -213,6 +227,40 @@ class ClipEdit(BaseModel):
     original_volume: float | None = Field(None, ge=0, le=1)
     post: PostOverrides | None = None
     polish: PolishPatch | None = None
+
+
+class DesignPatch(BaseModel):
+    """Parts of a title's look to change on many clips; ``y`` sent as null means automatic placement."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    size: float | None = Field(None, ge=0.018, le=0.07)
+    font: FontKey | None = None
+    uppercase: bool | None = None
+    y: float | None = Field(None, ge=0.06, le=0.9)
+    whole_clip: bool | None = None
+
+
+class BulkClipEdit(BaseModel):
+    """Change many clips at once (any setting) and (optionally) re-render them."""
+
+    layout: Layout | None = None
+    aspect_ratio: AspectRatio | None = None
+    output_height: Literal[720, 1080] | None = None
+    scope: Literal["all", "approved", "unrejected"] = "unrejected"
+    ids: list[str] | None = Field(None, max_length=500)  # only these clips (overrides scope)
+    render: bool = True
+    recipe_id: str | None = Field(None, max_length=40)  # apply a saved recipe's look to every clip
+    caption_position: float | None = Field(None, ge=0.1, le=0.92)  # where captions sit (centre, fraction of height)
+    caption_position_auto: bool = False  # drop the clips' own caption position: back to the campaign / look, clear of the logo
+    captions: bool | None = None  # turn captions off (False) or back on (True) for these clips
+    # what the title on each clip says ("campaign" = back to the campaign's choice, "none" = no title)
+    hook_source: Literal["title", "hook", "campaign", "none"] | None = None
+    hook_design: HookDesign | None = None  # the same title style on every one of these clips
+    # any other clip setting, the same on every one of these clips (only what is set changes)
+    edit: ClipEdit | None = None
+    # title adjustments that keep each clip's own look
+    design_patch: DesignPatch | None = None
 
 
 class PostMark(BaseModel):

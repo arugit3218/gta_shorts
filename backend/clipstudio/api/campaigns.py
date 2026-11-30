@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from ..campaigns import posting, service
+from ..campaigns import posting, service, templates
 from ..campaigns.models import Brief, SoundSpec, merge_brief
 from ..campaigns.parser import parse_brief
 from ..campaigns.post import build_post
@@ -36,6 +36,11 @@ class CreateCampaign(BaseModel):
     name: str | None = Field(None, max_length=200)
     brief: dict | None = None  # partial Brief applied on top of the preset
     text: str | None = Field(None, max_length=20000)  # pasted brief to parse
+    template: str | None = Field(None, max_length=40)  # a saved logo template to start from
+
+
+class SaveTemplate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
 
 
 class PatchCampaign(BaseModel):
@@ -275,10 +280,62 @@ def list_campaigns(c: AppContext = Depends(ctx), include_archived: bool = False)
     return [_public(c, r) for r in c.db.query(q)]
 
 
+def build_from_template(c: AppContext, tid: str, cid: str, text: str) -> tuple[Brief, list[str]]:
+    """Saved logo template → pasted brief on top → site rules. The template's logo and its placement
+    stay: a brief's wording about logos never replaces what was set up and saved."""
+    patch, found = parse_brief(text) if text.strip() else ({}, [])
+    sources = patch.pop("_sources", {}) if patch else {}
+    for k in ("type", "logo"):
+        patch.pop(k, None)
+    brief = templates.brief_for(c, tid, cid)
+    if patch:
+        brief = _apply_parsed(brief, patch)
+    brief = brief.model_copy(update={"brief_sources": dict(sources)})
+    return apply_site_rules(brief), [f for f in found if not f.startswith(("Type:", "Logo"))]
+
+
+def _template_public(row: dict) -> dict:
+    b = Brief.model_validate(row["brief"]).model_dump()
+    b["logo"]["has_file"] = bool(b["logo"].pop("file", None))
+    return {"id": row["id"], "name": row["name"], "brief": b, "updated_at": row["updated_at"]}
+
+
+@router.get("/logo-templates")
+def list_templates(c: AppContext = Depends(ctx)):
+    return [_template_public(r) for r in templates.list_all(c)]
+
+
+@router.post("/campaigns/{cid}/save-template")
+def save_template(cid: str, body: SaveTemplate, c: AppContext = Depends(ctx)):
+    return _template_public(templates.save(c, get_campaign(c, cid), body.name))
+
+
+@router.get("/logo-templates/{tid}/preview")
+def template_preview(tid: str, c: AppContext = Depends(ctx)):
+    brief = Brief.model_validate(templates.get(c, tid)["brief"])
+    path = Path(brief.logo.file or "")
+    if brief.logo.file and is_video(path):
+        path = path.with_name("logo_preview_crop.png" if brief.logo.crop else "logo_preview.png")
+    if not path.is_file():
+        raise NotFound("No preview for this template")
+    return FileResponse(path, headers={"Cache-Control": "no-cache"})
+
+
+@router.delete("/logo-templates/{tid}")
+def delete_template(tid: str, c: AppContext = Depends(ctx)):
+    templates.delete(c, tid)
+    return {"deleted": True}
+
+
 @router.post("/campaigns")
 def create_campaign(body: CreateCampaign, c: AppContext = Depends(ctx)):
     found: list[str] = []
-    if body.type:
+    cid = new_id()
+    if body.template:
+        brief, found = build_from_template(c, body.template, cid, body.text or "")
+        if not (body.name or brief.name != "Untitled campaign"):
+            brief = brief.model_copy(update={"name": f"{templates.get(c, body.template)['name']} campaign"[:200]})
+    elif body.type:
         brief, _, found = build_from_type(body.type, body.text or "")
     else:
         brief = preset_brief(body.preset)
@@ -290,7 +347,6 @@ def create_campaign(body: CreateCampaign, c: AppContext = Depends(ctx)):
     if body.name:
         brief = brief.model_copy(update={"name": body.name})
     now = time.time()
-    cid = new_id()
     c.db.insert("campaigns", {"id": cid, "name": brief.name, "brief": brief.model_dump(), "status": "active", "created_at": now, "updated_at": now})
     return _public(c, get_campaign(c, cid), detail=True) | {"found": found}
 

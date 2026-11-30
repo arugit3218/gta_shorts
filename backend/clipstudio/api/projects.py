@@ -18,11 +18,13 @@ from ..jobs.pipeline import project_options
 from ..jobs.worker import Worker
 from ..media import download as dl
 from ..media import ffmpeg as ff
+from ..media.hooks import HookDesign, plain, preset_design
 from ..picking.learn import record_ctx
 from ..storage import GB, MB, dir_size, ensure_space, estimate_processing, free_bytes
 from ..config import DURATION_RANGES
+from .clips import merge_edit
 from .deps import ctx, get_project, worker
-from .schemas import AiPicks, BulkClipEdit, BulkUrls, ClipActions, CreateUrlProject, ImportPath, InspectUrl, ManualClip, ProjectPatch, StartProcess
+from .schemas import AiPicks, BulkClipEdit, BulkUrls, ClipActions, ClipPreview, CreateUrlProject, ImportPath, InspectUrl, ManualClip, ProjectPatch, StartProcess
 from .sources import VIDEO_EXTS, safe_filename, validate_local_video
 
 router = APIRouter(prefix="/api", tags=["projects"])
@@ -66,6 +68,7 @@ def _public(c: AppContext, p: dict, refs: dict[str, list[dict]] | None = None) -
         "content_mode": (p.get("extra") or {}).get("mode"),
         "campaign_id": p.get("campaign_id"),
         "campaign_name": _campaign_name(c, p.get("campaign_id")),
+        "by_hand": p["source_type"] != "montage" and _by_hand(c, p),
         "insights": {
             "heatmap": bool((p.get("extra") or {}).get("heatmap")),
             "chapters": len((p.get("extra") or {}).get("chapters") or []),
@@ -103,6 +106,13 @@ def _campaign_name(c: AppContext, cid: str | None) -> str | None:
         return None
     row = c.db.one("SELECT name FROM campaigns WHERE id = ?", (cid,))
     return row["name"] if row else None
+
+
+def _by_hand(c: AppContext, p: dict) -> bool:
+    from ..campaigns.service import campaign_brief
+
+    _, brief = campaign_brief(c, p)
+    return brief is not None and brief.by_hand()
 
 
 def _check_campaign(c: AppContext, cid: str | None) -> str | None:
@@ -241,7 +251,7 @@ def patch_project(project_id: str, body: ProjectPatch, c: AppContext = Depends(c
         upd["options"] = opts
         # clips framed by Auto/Stream will look different now
         for cl in c.db.query("SELECT id, edit FROM clips WHERE project_id = ? AND render_status IN ('done','failed')", (project_id,)):
-            if (cl["edit"] or {}).get("layout", "auto") in ("auto", "stream"):
+            if (cl["edit"] or {}).get("layout", "auto") in ("auto", "stream", "game43"):
                 c.db.update("clips", cl["id"], {"render_status": "stale"})
     if upd:
         c.db.update("projects", project_id, upd)
@@ -435,7 +445,72 @@ def add_manual_clip(project_id: str, body: ManualClip, c: AppContext = Depends(c
         raise InvalidInput("Start must be before end and within the video")
     if body.end - body.start < 3 or body.end - body.start > 180:
         raise InvalidInput("Clips must be between 3 seconds and 3 minutes")
-    return _new_clips(c, w, p, [{"start": body.start, "end": min(body.end, dur), "title": body.title, "snap": body.snap}], origin="manual", render=body.render)[0]
+    from ..jobs.pipeline import create_clips
+    from .clips import public_clip
+
+    hook = (body.hook or "").strip()
+    rng = {"start": body.start, "end": min(body.end, dur), "title": body.title or plain(hook) or None, "hook": plain(hook) or None, "snap": body.snap}
+    cid = create_clips(c, p, [rng], origin="manual")[0]
+    edit = c.db.one("SELECT edit FROM clips WHERE id = ?", (cid,))["edit"] | _manual_edit(body, hook)
+    c.db.update("clips", cid, {"edit": edit})  # before the render is queued, so it has the hook and the boxes
+    if body.render:
+        w.enqueue(p["id"], "render", {"clip_id": cid})
+    return public_clip(c.db.one("SELECT * FROM clips WHERE id = ?", (cid,)))
+
+
+def _manual_edit(body: ManualClip, hook: str) -> dict:
+    """What a hand-made clip stores on top of the defaults: its hook (text and look) and the logos to remove."""
+    edit: dict = {}
+    over: dict = {}
+    if hook:
+        over |= {"text": hook, "enabled": True}
+    if body.hook_design is not None:
+        over |= {"design": body.hook_design.model_dump()}
+    if over:
+        edit["hook_overlay"] = over
+    if body.erase:
+        edit["erase"] = [b.model_dump() for b in body.erase]
+    return edit
+
+
+@router.post("/projects/{project_id}/preview-clip")
+def preview_new_clip(project_id: str, body: ClipPreview, c: AppContext = Depends(ctx)):
+    """One finished frame of a clip that isn't made yet: removed logos, campaign logo, hook and framing."""
+    import tempfile
+
+    from fastapi.responses import Response
+
+    from ..jobs.pipeline import clip_words, project_options, render_spec, with_campaign
+    from ..media.render import render_preview_frame
+
+    p = get_project(c, project_id)
+    dur = p["duration"] or 0
+    if not (0 <= body.start < body.end <= dur + 0.05):
+        raise InvalidInput("Start must be before end and within the video")
+    settings = c.settings.get()
+    opts = project_options(settings, with_campaign(c, p))
+    hook = (body.hook or "").strip()
+    clip = {
+        "id": "preview", "project_id": p["id"], "start": body.start, "end": min(body.end, dur), "title": body.title or plain(hook), "hook": plain(hook),
+        "category": None, "meta": {}, "analysis": {},
+        "edit": {"aspect_ratio": "9:16" if p.get("campaign_id") else opts["aspect_ratio"], "layout": opts["layout"], "caption_preset": opts["caption_preset"], "captions": True} | _manual_edit(body, hook),
+    }
+    if not hook:  # what the app would write from the clip's own words
+        words = [w.w for w in clip_words(c, p, clip)][:9]
+        clip["title"] = " ".join(words)
+    spec = render_spec(c, p, clip, for_preview=True)
+    t = max(0.0, min(body.t - body.start, spec.duration - 0.1))
+    if spec.hook is not None and spec.hook.design is not None:
+        spec.hook.duration = max(spec.hook.duration, t + 1.0)  # always show the hook while styling it
+    fd, name = tempfile.mkstemp(suffix=".jpg", dir=c.paths.temp_dir(project_id))
+    os.close(fd)
+    out = Path(name)
+    try:
+        render_preview_frame(spec, t, out)
+        data = out.read_bytes()
+    finally:
+        out.unlink(missing_ok=True)
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/projects/{project_id}/ai-prompt")
@@ -549,7 +624,9 @@ def detect_facecam(project_id: str, c: AppContext = Depends(ctx)):
 
 @router.post("/projects/{project_id}/clips/bulk")
 def bulk_edit_clips(project_id: str, body: BulkClipEdit, c: AppContext = Depends(ctx), w: Worker = Depends(worker)):
-    """Set framing/format (or a whole recipe) for many clips at once and queue the re-renders."""
+    """Change many clips at once (any setting, or a whole recipe) and queue the re-renders."""
+    from ..campaigns.service import campaign_brief, features
+
     where = {"all": "", "approved": " AND status = 'approved'", "unrejected": " AND status != 'rejected'"}[body.scope]
     patch = {k: v for k, v in {"layout": body.layout, "aspect_ratio": body.aspect_ratio, "output_height": body.output_height}.items() if v is not None}
     recipe = None
@@ -559,14 +636,21 @@ def bulk_edit_clips(project_id: str, body: BulkClipEdit, c: AppContext = Depends
         recipe = get_recipe(c, body.recipe_id)["recipe"]
     project = get_project(c, project_id)
     n = 0
-    rows = c.db.query(f"SELECT id, edit, render_status FROM clips WHERE project_id = ?{where} ORDER BY rank", (project_id,))
+    rows = c.db.query(f"SELECT * FROM clips WHERE project_id = ?{where} ORDER BY rank", (project_id,))
     if body.ids is not None:  # just the selected clips
         wanted = set(body.ids)
-        rows = [r for r in c.db.query("SELECT id, edit, render_status FROM clips WHERE project_id = ? ORDER BY rank", (project_id,)) if r["id"] in wanted]
+        rows = [r for r in c.db.query("SELECT * FROM clips WHERE project_id = ? ORDER BY rank", (project_id,)) if r["id"] in wanted]
+    if body.edit is not None and (body.edit.erase is not None or body.edit.full_frame is not None or body.edit.sfx_cues is not None or body.edit.post is not None):
+        raise InvalidInput("Marked boxes, moments, sound cues and post text belong to one clip: change them in its editor")
+    # sent fields only: "y": null is a real change (back to automatic placement)
+    restyle = {k: v for k, v in body.design_patch.model_dump(exclude_unset=True).items() if v is not None or k == "y"} if body.design_patch else {}
+    brief = campaign_brief(c, project)[1] if restyle else None
     for cl in rows:
         edit = (cl["edit"] or {}) | patch
         if recipe:
             edit = apply_to_edit(recipe, edit, campaign=bool(project.get("campaign_id")))
+        if body.edit is not None:
+            edit = merge_edit(edit, body.edit, stack_captions=True)
         if body.caption_position is not None or body.caption_position_auto:
             cs = dict(edit.get("caption_style") or {})
             if body.caption_position_auto:
@@ -576,9 +660,28 @@ def bulk_edit_clips(project_id: str, body: BulkClipEdit, c: AppContext = Depends
             edit["caption_style"] = cs
         if body.captions is not None:
             edit["captions"] = body.captions
-        caption_only = body.caption_position is not None or body.caption_position_auto or body.captions is not None
-        if caption_only and not patch and not recipe and edit == (cl["edit"] or {}):
-            continue  # captions already as asked: don't mark it outdated or re-render it
+        if body.hook_source is not None or body.hook_design is not None:
+            ho = dict(edit.get("hook_overlay") or {})
+            if body.hook_design is not None:
+                ho["design"] = body.hook_design.model_dump()
+            if body.hook_source == "none":
+                ho["enabled"] = False
+            elif body.hook_source is not None:
+                for k in ("source", "text", "enabled"):
+                    ho.pop(k, None)
+                if body.hook_source != "campaign":
+                    ho |= {"source": body.hook_source, "enabled": True}
+            edit["hook_overlay"] = ho
+        if restyle:
+            title = features(c, project, cl | {"edit": edit}, brief)["hook_overlay"]
+            # a clip without a title isn't given one by changing how titles look; the classic look only becomes
+            # a designed one for a change it can't do itself (it always shows for the first seconds)
+            if title["enabled"] and (title["design"] or restyle != {"whole_clip": False}):
+                look = title["design"] or preset_design("classic_white").model_dump()
+                edit["hook_overlay"] = (edit.get("hook_overlay") or {}) | {"design": HookDesign.model_validate(look | restyle).model_dump()}
+        settings_only = body.caption_position is not None or body.caption_position_auto or body.captions is not None or body.edit is not None or bool(restyle)
+        if settings_only and not patch and not recipe and edit == (cl["edit"] or {}):
+            continue  # already as asked: don't mark it outdated or re-render it
         upd = {"edit": edit}
         if cl["render_status"] in ("done", "failed"):
             upd["render_status"] = "stale"

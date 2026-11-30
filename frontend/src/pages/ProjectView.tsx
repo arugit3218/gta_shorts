@@ -12,6 +12,8 @@ import { NeedsYouList, PickBanner, PickChips, SkippedDrawer, waitingForClaude } 
 import { fmtDuration, fmtTime } from "../format";
 import { clipOrder, useHotkeys, usePoll } from "../hooks";
 import type { Clip, Project, Recipe } from "../types";
+import { HandClipper } from "../components/handClipper";
+import { BulkEditDialog } from "../components/bulkEdit";
 
 const PROJECT_KEYS: [string, string][] = [
   ["j / k", "Next / previous clip"],
@@ -46,7 +48,7 @@ export default function ProjectView() {
   const [aiPicks, setAiPicks] = useState(false);
   const [framing, setFraming] = useState<false | "all" | "selected">(false);
   const [recipe, setRecipe] = useState<false | "all" | "selected">(false);
-  const [capPos, setCapPos] = useState(false);
+  const [editMany, setEditMany] = useState<false | "all" | "selected">(false);
   const [reprocessing, setReprocessing] = useState(false);
   const [help, setHelp] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -161,8 +163,9 @@ export default function ProjectView() {
       toast((e as Error).message, "error");
     }
   };
-  // starting fresh (or after a failure with nothing to lose) needs no questions
-  const reprocess = () => (p.clip_count === 0 ? startNow() : setReprocessing(true));
+  // starting fresh (or after a failure with nothing to lose) needs no questions; clips chosen by hand are never replaced
+  const hand = !!p.by_hand && !montage;
+  const reprocess = () => (p.clip_count === 0 || hand ? startNow(hand) : setReprocessing(true));
   const cancel = async () => {
     if (!p.job) return;
     try {
@@ -284,25 +287,32 @@ export default function ProjectView() {
               <button className="btn sm" disabled={p.clip_count === 0} onClick={() => setFraming("all")} title="Change framing (fill, stream layout…) for many clips. Tip: select clips first to change only those.">
                 <Icon name="crop" /> Framing
               </button>
+              <button className="btn sm" disabled={p.clip_count === 0} onClick={() => setEditMany("all")} title="Titles, captions, editing, end text and format for many clips at once. Tip: select clips first to change only those.">
+                <Icon name="type" /> Edit all clips
+              </button>
               <button className="btn sm" disabled={p.clip_count === 0} onClick={() => setRecipe("all")} title="Apply a saved look (captions, polish, finishing) to every clip">
                 <Icon name="zap" /> Apply recipe
               </button>
-              <button className="btn sm" onClick={() => setAddClip(true)} title="Make a clip from your own in/out points">
-                <Icon name="scissors" /> Add clip
-              </button>
-              <button className="btn sm" onClick={() => setAiPicks(true)} title="Get a second opinion from any AI chat">
-                <Icon name="sparkles" /> AI picks
-              </button>
+              {!hand && (
+                <>
+                  <button className="btn sm" onClick={() => setAddClip(true)} title="Make a clip from your own in/out points">
+                    <Icon name="scissors" /> Add clip
+                  </button>
+                  <button className="btn sm" onClick={() => setAiPicks(true)} title="Get a second opinion from any AI chat">
+                    <Icon name="sparkles" /> AI picks
+                  </button>
+                </>
+              )}
             </>
           )}
           {!active && (
             <button
               className="btn sm"
-              onClick={() => (p.status === "new" && !montage ? nav(`/new?setup=${p.id}`) : reprocess())}
+              onClick={() => (p.status === "new" && !montage && !hand ? nav(`/new?setup=${p.id}`) : reprocess())}
               disabled={!p.source_available && p.source_type !== "url"}
               title={!p.source_available && p.source_type !== "url" ? "The source video file is missing (deleted or moved), so this video can't be processed again. Upload it again as a new video." : undefined}
             >
-              <Icon name="refresh" /> {p.status === "new" ? (montage ? "Start" : "Choose settings") : montage ? "Re-make all variants" : "Re-process"}
+              <Icon name="refresh" /> {p.status === "new" ? (montage ? "Start" : hand ? "Get ready to clip" : "Choose settings") : montage ? "Re-make all variants" : "Re-process"}
             </button>
           )}
           <button className="btn sm danger" onClick={() => setConfirmDelete(true)}>
@@ -349,10 +359,11 @@ export default function ProjectView() {
       )}
       {p.status === "cancelled" && <Alert kind="warn" title="Processing was cancelled">Click Re-process to start again. Finished steps (download, transcript) are reused.</Alert>}
       {p.status === "ready" && (p.job?.stages?.score?.message?.includes("not padding") || p.job?.stages?.score?.message?.includes("you asked for")) && <Alert kind="info">{p.job.stages.score.message}</Alert>}
-      {!montage && <PickBanner project={p} onChanged={() => (proj.reload(), clips.reload())} />}
+      {!montage && !hand && <PickBanner project={p} onChanged={() => (proj.reload(), clips.reload())} />}
+      {hand && p.status === "ready" && !active && <HandClipper project={p} clips={all} onAdded={() => (clips.reload(), proj.reload())} onReprocess={() => startNow(true)} />}
       {!montage && p.pick_state && p.pick_state !== "none" && <NeedsYouList clips={all} />}
       {!montage && p.pick_state && p.pick_state !== "none" && <SkippedDrawer projectId={p.id} onRestored={() => clips.reload()} />}
-      {p.status === "ready" && !montage && all.length === 0 && clips.data && !waitingForClaude(p) && (
+      {p.status === "ready" && !montage && !hand && all.length === 0 && clips.data && !waitingForClaude(p) && (
         <Empty icon="scissors" title="No clips were found in this video">
           <p className="small muted" style={{ maxWidth: 480, margin: "0 auto 12px" }}>
             No moment scored above the minimum quality. Make one yourself, ask an AI chat to pick moments, or re-process with a lower “Minimum score” (Settings → Basics).
@@ -454,8 +465,8 @@ export default function ProjectView() {
                     <button className="btn sm" disabled={busy} onClick={() => setRecipe("selected")} title="Apply a saved look to just these clips">
                       <Icon name="zap" /> Apply recipe
                     </button>
-                    <button className="btn sm" disabled={busy} onClick={() => setCapPos(true)} title="Move or turn off the captions of just these clips">
-                      <Icon name="type" /> Captions
+                    <button className="btn sm primary" disabled={busy} onClick={() => setEditMany("selected")} title="Titles, captions, editing, end text and format for just these clips">
+                      <Icon name="type" /> Edit
                     </button>
                   </>
                 )}
@@ -505,7 +516,15 @@ export default function ProjectView() {
         </Alert>
       )}
 
-      {p.status === "new" && !montage && (
+      {p.status === "new" && hand && (
+        <Empty icon="scissors" title="Not started">
+          <p className="small muted">The video is downloaded and its words are transcribed for captions. Then you choose the clips.</p>
+          <button className="btn primary" style={{ marginTop: 8 }} onClick={() => startNow()}>
+            <Icon name="zap" /> Get ready to clip
+          </button>
+        </Empty>
+      )}
+      {p.status === "new" && !montage && !hand && (
         <Empty icon="play" title="Not started">
           <p className="small muted">This video was added but hasn't been processed yet.</p>
           <div className="row" style={{ justifyContent: "center", marginTop: 8 }}>
@@ -531,96 +550,12 @@ export default function ProjectView() {
       {confirmDelete && <DeleteDialog project={p} postedClips={all.filter((c) => Object.keys(c.posted ?? {}).length > 0).length} onClose={() => setConfirmDelete(false)} onDeleted={() => nav(p.campaign_id ? `/campaigns/${p.campaign_id}` : "/projects")} />}
       {addClip && <AddClipDialog project={p} onClose={() => setAddClip(false)} onDone={() => (clips.reload(), proj.reload())} />}
       {framing && <FramingDialog project={p} selected={framing === "selected" ? sel.map((c) => c.id) : []} onClose={() => setFraming(false)} onDone={() => (clips.reload(), proj.reload())} />}
-      {capPos && <CaptionPositionDialog project={p} clips={sel} onClose={() => setCapPos(false)} onDone={() => (clips.reload(), proj.reload())} />}
+      {editMany && <BulkEditDialog project={p} clips={all} selected={editMany === "selected" ? sel.map((c) => c.id) : []} onClose={() => setEditMany(false)} onDone={() => (clips.reload(), proj.reload())} />}
       {recipe && <RecipeDialog project={p} selected={recipe === "selected" ? sel.map((c) => c.id) : []} onClose={() => setRecipe(false)} onDone={() => (clips.reload(), proj.reload())} />}
       {aiPicks && <AiPicksDialog project={p} clips={all} onClose={() => setAiPicks(false)} onDone={() => (clips.reload(), proj.reload())} />}
       {reprocessing && <ReprocessDialog project={p} clips={all} onClose={() => setReprocessing(false)} onStart={(keep) => (setReprocessing(false), startNow(keep))} />}
       {help && <ShortcutHelp items={PROJECT_KEYS} onClose={() => setHelp(false)} />}
     </div>
-  );
-}
-
-/** Caption height for the selected clips: automatic (campaign / look, kept clear of the logo) or one height. */
-function CaptionPositionDialog({ project, clips, onClose, onDone }: { project: Project; clips: Clip[]; onClose: () => void; onDone: () => void }) {
-  const toast = useToast();
-  const first = clips[0]?.features?.text_layout?.caption_position ?? 0.7;
-  const [mode, setMode] = useState<"auto" | "set" | "off">("set");
-  // the campaign switched captions off: clip settings only matter once it turns them back on
-  const campaignOff = clips.some((c) => c.features?.captions === false && c.edit.captions !== false);
-  const [y, setY] = useState(Math.round(first * 100) / 100);
-  const [busy, setBusy] = useState(false);
-  const rendered = clips.filter((c) => c.has_video).length;
-  const go = async () => {
-    setBusy(true);
-    try {
-      // setting a height (or automatic) also turns captions back on for clips that had them off
-      const what = mode === "off" ? { captions: false } : mode === "auto" ? { caption_position_auto: true, captions: true } : { caption_position: y, captions: true };
-      // only clips that already have a video re-render; the others pick it up when they're rendered
-      const withVideo = clips.filter((c) => c.has_video).map((c) => c.id);
-      const without = clips.filter((c) => !c.has_video).map((c) => c.id);
-      let updated = 0;
-      let rendering = 0;
-      if (withVideo.length) {
-        const r = await api.bulkClips(project.id, { ids: withVideo, render: true, ...what });
-        updated += r.updated;
-        rendering += r.rendering;
-      }
-      if (without.length) updated += (await api.bulkClips(project.id, { ids: without, render: false, ...what })).updated;
-      const did = mode === "off" ? "Captions turned off on" : "Captions set on";
-      toast(updated ? `${did} ${plural(updated, "clip")}${rendering ? `, ${rendering} re-rendering` : ""}` : "Nothing to change: those clips already use this");
-      onDone();
-      onClose();
-    } catch (e) {
-      toast((e as Error).message, "error");
-      setBusy(false);
-    }
-  };
-  return (
-    <Modal
-      title={`Captions for ${plural(clips.length, "selected clip")}`}
-      onClose={onClose}
-      actions={
-        <>
-          <button className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn primary" disabled={busy} onClick={go}>
-            {busy ? <Spinner /> : <Icon name="check" />} Apply{rendered ? " & re-render" : ""}
-          </button>
-        </>
-      }
-    >
-      <div className="stack">
-        <div className="seg">
-          <button className={mode === "set" ? "active" : ""} onClick={() => setMode("set")}>
-            Set the height
-          </button>
-          <button className={mode === "auto" ? "active" : ""} onClick={() => setMode("auto")}>
-            Automatic
-          </button>
-          <button className={mode === "off" ? "active" : ""} onClick={() => setMode("off")}>
-            No captions
-          </button>
-        </div>
-        {mode === "off" ? (
-          <p className="small muted" style={{ margin: 0 }}>
-            These clips will have no captions. The title text, end text and logo stay. Choose a height or Automatic later to bring captions back.
-          </p>
-        ) : mode === "set" ? (
-          <div className="field">
-            <label htmlFor="bulk-cap">Captions {Math.round(y * 100)}% from the top</label>
-            <input id="bulk-cap" type="range" min={0.1} max={0.92} step={0.01} value={y} onChange={(e) => setY(+e.target.value)} />
-            <span className="hint">Around 60–75% is usual. Higher numbers sit lower on the screen; the very bottom is covered by the app's caption and buttons.</span>
-          </div>
-        ) : (
-          <p className="small muted" style={{ margin: 0 }}>
-            Back to the campaign's caption position (or the caption look's own), moved clear of the logo when they'd overlap.
-          </p>
-        )}
-        {campaignOff && mode !== "off" && <Alert kind="info">Captions are turned off for this video's campaign, so they won't show until the campaign turns them back on (Requirements → Text on the video).</Alert>}
-        {rendered > 0 && <span className="small muted">{plural(rendered, "rendered clip")} will re-render{mode === "off" ? " without captions" : " with the new setting"}.</span>}
-      </div>
-    </Modal>
   );
 }
 

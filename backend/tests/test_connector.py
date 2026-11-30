@@ -79,7 +79,7 @@ def test_app_not_running(home):
     b = Bridge("http://127.0.0.1:9", home)  # nothing listens on port 9
     assert b.tools() is None
     assert b.call("list_work", {})["text"] == NOT_RUNNING == "ClipStudio isn't running. Open ClipStudio, then try again."
-    assert len(offline_registry()["tools"]) == 9  # still listable while the app is closed
+    assert len(offline_registry()["tools"]) == 10  # still listable while the app is closed
 
 
 def test_mcp_server_registers_tools(server, home):

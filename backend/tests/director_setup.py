@@ -53,6 +53,9 @@ def make_project(ctx: AppContext, *, minutes: float = 0, campaign: dict | None =
 
 @pytest.fixture
 def dctx(tmp_path):
+    from clipstudio.picking.director import DirectorService
+
+    DirectorService._rate.clear()  # the call limit is per process: one test's calls mustn't count against the next
     ctx = AppContext.create(Env(home=tmp_path / "home", frontend_dist=tmp_path / "nodist"))
     ctx.settings.update({"min_free_gb": 0.2, "duration_preset": "15-30", "max_clips": 4, "min_score": 30, "picker": "claude", "director_mode": "cards", "cards_per_video": 12})
     return ctx

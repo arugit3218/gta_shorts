@@ -23,16 +23,18 @@ import os
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
 from ..cancel import NEVER, CancelToken
 from ..errors import Cancelled, MediaError
 from . import ffmpeg as ff
+from . import gametrack
 from .burned_text import TextBand, TextCollector, blur_filter, detect_burned_text
 from .captions import CapWord, CaptionStyle, build_ass
-from .logo import logo_filter, logo_input_args
+from .gametrack import ViewPlan
+from .logo import is_video, logo_filter, logo_input_args
 from .overlays import DisclosureText, EndText, HookText, ProgressBar, build_overlay_ass, end_start
 from .polish import (
     ZOOM,
@@ -80,13 +82,18 @@ class RenderSpec:
     has_audio: bool
     aspect: str = "9:16"
     height: int = 720
-    layout: str = "auto"  # auto | center | blur | split | track | stream
+    layout: str = "auto"  # auto | center | blur | split | track | stream | game43
     # Stream layout: {"cam": [x0,y0,x1,y1] (fractions of the source) or None, "cam_height": 0.38,
     # "game_x": 0.5, "cam_top": True}. Without a cam box, Auto/Stream try to find the webcam.
     stream: dict | None = None
     auto_fallback: str = "fill"  # what Auto does when there's no big face: fill (crop) | blur
     auto_stream: bool = True  # Auto may detect a webcam overlay and use the stream layout
     follow_action: bool = True  # fill crops (and stream gameplay) drift towards where the motion is
+    # gaming layouts: where the character detector lives (None = follow motion instead), source times to
+    # show the whole game frame, and whether captions sit on the webcam/game seam
+    detector_dir: Path | None = None
+    full_frame: list[tuple[float, float]] = field(default_factory=list)  # seconds relative to clip start
+    caption_seam: bool = False
     words: list[CapWord] = field(default_factory=list)  # times relative to clip start
     style: CaptionStyle | None = None
     captions: bool = True
@@ -113,6 +120,9 @@ class RenderSpec:
     end_text: EndText | None = None  # text over the last seconds (call to action / end screen)
     disclosure: DisclosureText | None = None
     logo: dict | None = None  # campaign LogoSpec as a dict (with a stored file path)
+    # existing logos / watermarks to take out of the source: {x, y, w, h (fractions of the source),
+    # mode "fill" | "blur", t0, t1 (seconds in ``src``; None = from the start / to the end)}
+    erase: list[dict] = field(default_factory=list)
     blur_burned: str = "off"  # auto | off
     burned_band: TextBand | None = None  # precomputed (preview frames)
     # retention polish (Phase 4A)
@@ -164,6 +174,7 @@ class RenderResult:
     stream: dict | None = None  # stream settings actually used (incl. a detected webcam box)
     polish: dict = field(default_factory=dict)  # what retention polish actually did
     out_duration: float = 0.0
+    game: dict | None = None  # gaming layouts: how well the character was followed
 
 
 @dataclass
@@ -259,6 +270,8 @@ def choose_layout(spec: RenderSpec, track: FaceTrack | None) -> tuple[str, dict 
     """(layout, stream settings). Auto never letterboxes vertical output unless asked to:
     a big face → follow it; a webcam overlay → stream layout; otherwise fill the frame."""
     fallback = "blur" if spec.auto_fallback == "blur" else "center"
+    if spec.layout == "game43":  # webcam on top (if the video has one), 4:3 gameplay under it
+        return ("game43", stream_settings(spec, track)) if ASPECTS[spec.aspect] < 0.7 else ("center", None)
     if spec.layout == "stream":
         st = stream_settings(spec, track)
         return ("stream", st) if st else (fallback, None)
@@ -300,6 +313,165 @@ def _link_fonts(workdir: Path) -> None:
             shutil.copytree(FONTS_DIR, workdir / "fonts", dirs_exist_ok=True)
 
 
+def erase_filters(spec: RenderSpec, src_label: str) -> tuple[list[str], str]:
+    """Take existing logos out of the source picture, before it is cropped or resized. ``fill`` rebuilds the
+    box from the pixels around it (FFmpeg delogo); ``blur`` smears it."""
+    chains: list[str] = []
+    cur = src_label
+    for k, box in enumerate(spec.erase):
+        # delogo needs a pixel of picture on every side of the box
+        x = max(1, min(spec.src_w - 6, int(round(box["x"] * spec.src_w))))
+        y = max(1, min(spec.src_h - 6, int(round(box["y"] * spec.src_h))))
+        bw = max(4, min(spec.src_w - 1 - x, int(round(box["w"] * spec.src_w))))
+        bh = max(4, min(spec.src_h - 1 - y, int(round(box["h"] * spec.src_h))))
+        t0, t1 = box.get("t0"), box.get("t1")
+        a = 0.0 if t0 is None else t0 - spec.start
+        b = spec.duration + 1 if t1 is None else t1 - spec.start
+        if b <= 0 or a >= spec.duration:
+            continue  # not on screen during this clip
+        when = "" if t0 is None and t1 is None else f":enable='between(t,{max(0.0, a):.3f},{b:.3f})'"
+        out = f"er{k}"
+        if box.get("mode") == "blur":
+            sigma = max(8, min(bw, bh) // 4)
+            chains.append(f"[{cur}]split=2[{out}a][{out}b];[{out}b]crop={bw}:{bh}:{x}:{y},gblur=sigma={sigma}:steps=3[{out}c];[{out}a][{out}c]overlay={x}:{y}{when}[{out}]")
+        else:
+            chains.append(f"[{cur}]delogo=x={x}:y={y}:w={bw}:h={bh}{when}[{out}]")
+        cur = out
+    return chains, cur
+
+
+def hook_layer(hook: HookText, w: int, h: int, fps: float, duration: float, workdir: Path, src: str, out: str) -> str | None:
+    """Lay a designed hook (a drawn picture) over ``[src]``: it slides up and fades in, then fades out."""
+    from .hooks import render
+
+    image = render(hook.text, hook.design, w, h)
+    whole = hook.design.whole_clip
+    end = duration + 1 if whole else min(duration, hook.duration)
+    if image is None or end <= 0:
+        return None
+    image.save(workdir / "hook.png", compress_level=1)
+    top = max(0, min(h - image.height, round(hook.y * h - image.height / 2)))
+    fade, y = "", str(top)
+    if hook.animate:
+        fade = ",fade=t=in:st=0:d=0.15:alpha=1" + ("" if whole else f",fade=t=out:st={max(0.0, end - 0.2):.3f}:d=0.2:alpha=1")
+        y = f"'{top}+{round(h * 0.012)}*max(0,1-t/0.18)'"
+    return (
+        f"movie=hook.png,format=rgba,loop=loop=-1:size=1:start=0,setpts=N/({fps:g}*TB),trim=duration={end:.3f}{fade}[hkimg];"
+        f"[{src}][hkimg]overlay=x=0:y={y}:eof_action=pass[{out}]"
+    )
+
+
+@dataclass
+class Panels:
+    """Where a gaming layout puts things, in output pixels."""
+
+    cam_y: int
+    cam_h: int  # 0 = no webcam panel
+    game_y: int
+    game_h: int
+
+
+def game_panels(layout: str, w: int, h: int, stream: dict | None) -> Panels:
+    """Stream: webcam and gameplay fill the frame. Gaming 4:3: the same size of webcam on top and a 4:3
+    gameplay picture right under it, leaving the bottom of the frame free."""
+    cam_h = 0
+    if stream and stream.get("cam"):
+        cam_h = int(round(h * float(stream.get("cam_height", 0.38))))
+        cam_h -= cam_h % 2
+    if layout == "game43":
+        game_h = int(round(w * 3 / 4)) // 2 * 2
+        if cam_h:
+            cam_h = min(cam_h, h - game_h) // 2 * 2
+            return Panels(0, cam_h, cam_h, game_h)
+        return Panels(0, 0, (h - game_h) // 2, game_h)
+    game_h = h - cam_h
+    if (stream or {}).get("cam_top", True):
+        return Panels(0, cam_h, cam_h, game_h)
+    return Panels(game_h, cam_h, 0, game_h)
+
+
+def game_graph(spec: RenderSpec, layout: str, stream: dict | None, base: str, workdir: Path, motion: MotionCollector | None, view: ViewPlan | None) -> str:
+    """Webcam panel + gameplay panel. With a ``view`` the gameplay crop follows the character, and the whole
+    game frame is shown wherever there is nobody to follow."""
+    w, h = spec.out_size()
+    fps = spec.fps()
+    p = game_panels(layout, w, h, stream)
+    cfg = stream or STREAM_DEFAULTS
+    gw, gh = crop_size(spec.src_w, spec.src_h, w / p.game_h)
+    gx = int(round(float(cfg.get("game_x", 0.5)) * spec.src_w - gw / 2))
+    gx = max(0, min(spec.src_w - gw, gx))
+    gy = (spec.src_h - gh) // 2
+    plan = view.crop if view else None
+    if plan is None and motion is not None and cfg.get("game_follow", True):
+        plan = plan_motion_crop(motion, src_w=spec.src_w, src_h=spec.src_h, aspect=w / p.game_h, duration=spec.duration, out_fps=fps, crop_wh=(gw, gh))
+    game_crop = f"crop={gw}:{gh}:{gx}:{gy}"
+    if plan is not None:
+        write_sendcmd(plan, workdir / "game.cmd", target="crop@game")
+        game_crop = f"sendcmd=f=game.cmd,crop@game=w={gw}:h={gh}:x={int(plan.xs[0])}:y={gy}"
+    full = view.full if view else [(a, b) for a, b in spec.full_frame]
+    takeover = view.takeover if view else []
+    branches = ["g0"] + (["c0"] if p.cam_h else []) + (["b0"] if layout == "game43" or full or takeover else []) + (["f0"] if full else []) + (["t0"] if takeover else [])
+    chains = [f"[{base}]fps={fps:g},split={len(branches)}" + "".join(f"[{b}]" for b in branches) if len(branches) > 1 else f"[{base}]fps={fps:g}[g0]"]
+
+    game_in = "g0"
+    if p.cam_h:
+        x0, y0, x1, y1 = cfg["cam"]
+        cw, ch, cx, cy = cover_crop((x0 * spec.src_w, y0 * spec.src_h, x1 * spec.src_w, y1 * spec.src_h), w / p.cam_h, spec.src_w, spec.src_h)
+        chains.append(f"[c0]crop={cw}:{ch}:{cx}:{cy},scale={w}:{p.cam_h}:flags=lanczos,setsar=1[cm]")
+        if view is not None and view.cam:
+            # the video's own webcam box must not show a second time inside the gameplay
+            bx0, by0, bx1, by1 = view.cam
+            bx, by = int(bx0 * spec.src_w), int(by0 * spec.src_h)
+            bw, bh = max(8, int((bx1 - bx0) * spec.src_w)) // 2 * 2, max(8, int((by1 - by0) * spec.src_h)) // 2 * 2
+            bw, bh = min(bw, spec.src_w - bx) // 2 * 2, min(bh, spec.src_h - by) // 2 * 2
+            if len(view.crop.xs) and int(min(view.crop.xs)) < bx + bw and int(max(view.crop.xs)) + gw > bx:
+                # paint over it with the scenery next to it, mirrored so the picture carries on
+                beside = bx + bw if (bx0 + bx1) / 2 < 0.5 else bx - bw
+                beside = max(0, min(spec.src_w - bw, beside))
+                chains.append(f"[g0]split=2[g0a][g0b];[g0b]crop={bw}:{bh}:{beside}:{by},hflip,gblur=sigma=6[g0c];[g0a][g0c]overlay={bx}:{by}[g1]")
+                game_in = "g1"
+                if view.near_cam:
+                    chains.append(
+                        f"[g1]split=2[g1a][g1b];[g1b]crop={bw}:{bh}:{bx}:{by},gblur=sigma=40:steps=3[g1c];"
+                        f"[g1a][g1c]overlay={bx}:{by}:enable='{enable_expr(view.near_cam)}'[g2]"
+                    )
+                    game_in = "g2"
+    chains.append(f"[{game_in}]{game_crop},scale={w}:{p.game_h}:flags=lanczos,setsar=1[gm]")
+
+    if "b0" not in branches:  # the plain stacked picture
+        order = "[cm][gm]" if p.cam_y < p.game_y else "[gm][cm]"
+        chains.append(f"{order}vstack=inputs=2[vb]" if p.cam_h else "[gm]null[vb]")
+        return ";".join(chains)
+
+    backs = ["bgc"] + (["bgf"] if full else []) + (["bgt"] if takeover else [])
+    blurred = f"[b0]scale={w // 4}:{h // 4}:force_original_aspect_ratio=increase,crop={w // 4}:{h // 4},boxblur=8:2,scale={w}:{h},eq=brightness=-0.12,setsar=1"
+    chains.append(blurred + (f",split={len(backs)}" if len(backs) > 1 else "") + "".join(f"[{b}]" for b in backs))
+    cur = "bgc"
+    if p.cam_h:
+        chains.append(f"[{cur}][cm]overlay=0:{p.cam_y}[k0]")
+        cur = "k0"
+    chains.append(f"[{cur}][gm]overlay=0:{p.game_y}[k1]")
+    cur = "k1"
+
+    def whole(tag: str, src: str, back: str, top: int, height: int, spans, under: str) -> str:
+        """The whole source frame, fitted into ``height`` rows from ``top`` during ``spans``."""
+        fit_h = min(height, int(round(w * spec.src_h / spec.src_w))) // 2 * 2
+        chains.append(
+            f"[{back}]crop={w}:{height}:0:{top}[{tag}p];[{src}]scale={w}:{fit_h}:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1[{tag}f];"
+            f"[{tag}p][{tag}f]overlay=(W-w)/2:(H-h)/2[{tag}]"
+        )
+        chains.append(f"[{under}][{tag}]overlay=0:{top}:enable='{enable_expr(spans)}'[{tag}o]")
+        return f"{tag}o"
+
+    if full:
+        cur = whole("wf", "f0", "bgf", p.game_y, p.game_h, full, cur)
+    if takeover:
+        top = min(p.cam_y, p.game_y) if p.cam_h else p.game_y
+        cur = whole("wt", "t0", "bgt", top, p.cam_h + p.game_h, takeover, cur)
+    chains.append(f"[{cur}]null[vb]")
+    return ";".join(chains)
+
+
 def build_video_graph(
     spec: RenderSpec,
     layout: str,
@@ -311,15 +483,17 @@ def build_video_graph(
     stream: dict | None = None,
     motion: MotionCollector | None = None,
     post: Post | None = None,
+    view: ViewPlan | None = None,
 ) -> str:
     w, h = spec.out_size()
     post = post or Post(Timeline.full(spec.duration), list(spec.words))
     fps = spec.fps()
     aspect = ASPECTS[spec.aspect]
     chains: list[str] = []
-    base = "0:v"
+    erased, base = erase_filters(spec, "0:v")
+    chains += erased
     if band is not None and band.intervals:
-        chains.append(blur_filter(band, spec.src_w, spec.src_h, "0:v", "src"))
+        chains.append(blur_filter(band, spec.src_w, spec.src_h, base, "src"))
         base = "src"
     if layout in ("track", "center"):
         if layout == "center" and motion is not None:
@@ -344,29 +518,8 @@ def build_video_graph(
             f"[s2]sendcmd=f=bot.cmd,crop@bot=w={bot.crop_w}:h={bot.crop_h}:x={int(bot.xs[0])}:y={int(bot.ys[0])},scale={w}:{h - half_h},setsar=1[b];"
             f"[t][b]vstack=inputs=2[vb]"
         )
-    elif layout == "stream" and stream and stream.get("cam"):
-        # webcam on top (or bottom), gameplay filling the rest: both "cover" crops, no bars
-        cam_h = int(round(h * float(stream.get("cam_height", 0.38))))
-        cam_h -= cam_h % 2
-        game_h = h - cam_h
-        x0, y0, x1, y1 = stream["cam"]
-        cw, ch, cx, cy = cover_crop((x0 * spec.src_w, y0 * spec.src_h, x1 * spec.src_w, y1 * spec.src_h), w / cam_h, spec.src_w, spec.src_h)
-        gw, gh = crop_size(spec.src_w, spec.src_h, w / game_h)
-        gx = int(round(float(stream.get("game_x", 0.5)) * spec.src_w - gw / 2))
-        gx = max(0, min(spec.src_w - gw, gx))
-        gy = (spec.src_h - gh) // 2
-        order = "[cm][gm]" if stream.get("cam_top", True) else "[gm][cm]"
-        game_crop = f"crop={gw}:{gh}:{gx}:{gy}"
-        if motion is not None and stream.get("game_follow", True):
-            gplan = plan_motion_crop(motion, src_w=spec.src_w, src_h=spec.src_h, aspect=w / game_h, duration=spec.duration, out_fps=fps, crop_wh=(gw, gh))
-            write_sendcmd(gplan, workdir / "game.cmd", target="crop@game")
-            game_crop = f"sendcmd=f=game.cmd,crop@game=w={gw}:h={gh}:x={int(gplan.xs[0])}:y={gy}"
-        chains.append(
-            f"[{base}]fps={fps:g},split=2[c0][g0];"
-            f"[c0]crop={cw}:{ch}:{cx}:{cy},scale={w}:{cam_h}:flags=lanczos,setsar=1[cm];"
-            f"[g0]{game_crop},scale={w}:{game_h}:flags=lanczos,setsar=1[gm];"
-            f"{order}vstack=inputs=2[vb]"
-        )
+    elif layout == "game43" or (layout == "stream" and stream and stream.get("cam")):
+        chains.append(game_graph(spec, layout, stream, base, workdir, motion, view))
     else:  # blur
         chains.append(
             f"[{base}]fps={fps:g},split=2[a][b];"
@@ -399,11 +552,17 @@ def build_video_graph(
         chains.append(f"[{cur}]boxblur=12:2:{on},drawbox=x=0:y=0:w=iw:h=ih:color=black@0.5:t=fill:{on}[vk]")
         cur = "vk"
         words = [x for x in words if x.s < card_at]
-    if spec.captions and words and spec.style is not None:
-        chains.append(ass_layer("subs", build_ass(words, spec.style, width=w, height=h, emphasis=post.emphasis), workdir, cur, "vc", post.duration))
+    style = spec.style
+    if layout == "game43" and style is not None and spec.caption_seam:
+        # on the line between webcam and gameplay, so the character below stays clear
+        p = game_panels(layout, w, h, stream)
+        seam = p.game_y / h if p.cam_h else min(0.82, (p.game_y + p.game_h) / h + 0.06)
+        style = style.model_copy(update={"position": round(seam, 4)})
+    if spec.captions and words and style is not None:
+        chains.append(ass_layer("subs", build_ass(words, style, width=w, height=h, emphasis=post.emphasis), workdir, cur, "vc", post.duration))
         cur = "vc"
-    if post.emoji and spec.style is not None:
-        ey = int(spec.style.position * h - spec.style.size * h * (1.1 + 0.5 * (spec.style.max_lines - 1)) - post.emoji_size)
+    if post.emoji and style is not None:
+        ey = int(style.position * h - style.size * h * (1.1 + 0.5 * (style.max_lines - 1)) - post.emoji_size)
         ey = max(int(h * 0.12), ey)
         for k, (idx, a, b) in enumerate(post.emoji):
             chains.append(f"[{cur}][{idx}:v]overlay=x=(W-w)/2:y={ey}:enable='between(t,{a:.3f},{b:.3f})'[ve{k}]")
@@ -412,11 +571,18 @@ def build_video_graph(
     if hook is not None and layout == "stream" and stream:
         # put the hook title on the seam between webcam and gameplay
         seam = float(stream.get("cam_height", 0.38))
-        hook = HookText(hook.text, hook.duration, seam if stream.get("cam_top", True) else 1 - seam, hook.style)
-    overlay = build_overlay_ass(w, h, hook=hook, disclosure=spec.disclosure, clip_duration=post.duration, progress=post.progress, end_text=end)
+        if hook.design is None or hook.design.y is None:
+            hook = replace(hook, y=seam if stream.get("cam_top", True) else 1 - seam)
+    designed = hook if hook is not None and hook.design is not None else None
+    overlay = build_overlay_ass(w, h, hook=None if designed else hook, disclosure=spec.disclosure, clip_duration=post.duration, progress=post.progress, end_text=end)
     if overlay:
         chains.append(ass_layer("overlay", overlay, workdir, cur, "vo", post.duration))
         cur = "vo"
+    if designed and designed.text.strip():
+        layer = hook_layer(designed, w, h, fps, post.duration, workdir, cur, "vh")
+        if layer:
+            chains.append(layer)
+            cur = "vh"
     if logo_idx is not None and spec.logo:
         chains.append(logo_filter(spec.logo, logo_idx, w, h, fps, cur, "vl"))
         cur = "vl"
@@ -563,14 +729,14 @@ def render_clip(
         band: TextBand | None = None
         collector = TextCollector() if spec.blur_burned == "auto" else None
         narrower = ASPECTS[spec.aspect] < spec.src_w / spec.src_h - 0.01
-        motion = MotionCollector(crop_frac=ASPECTS[spec.aspect] / (spec.src_w / spec.src_h)) if (spec.follow_action and narrower and spec.layout in ("auto", "center", "stream")) else None
+        motion = MotionCollector(crop_frac=ASPECTS[spec.aspect] / (spec.src_w / spec.src_h)) if (spec.follow_action and narrower and spec.layout in ("auto", "center", "stream", "game43")) else None
         hooks = [cb for cb in (collector.add if collector else None, motion.add if motion else None) if cb]
 
         def fan(t: float, small) -> None:
             for cb in hooks:
                 cb(t, small)
 
-        needs_faces = face_track and (spec.layout in ("auto", "track", "split") or (spec.layout == "stream" and not (spec.stream or {}).get("cam")))
+        needs_faces = face_track and (spec.layout in ("auto", "track", "split") or (spec.layout in ("stream", "game43") and not (spec.stream or {}).get("cam")))
         scanned = False
         if needs_faces and narrower:
             try:
@@ -608,6 +774,8 @@ def render_clip(
                 log.warning("Audio envelope failed: %s", e)
         timeline = plan_timeline(spec, env)
         post = plan_post(spec, timeline, layout=layout, env=env)
+        view = plan_game_view(spec, layout, stream, cancel=cancel, on_progress=(lambda p: on_progress(0.15 + 0.2 * p)) if on_progress else None)
+        done = 0.35 if view else 0.15
 
         cues = list(spec.sfx)
         if spec.sfx_on_cuts and track is not None and layout in ("track", "split"):
@@ -637,7 +805,7 @@ def render_clip(
                     post.emoji.append((pngs[ch], a, min(b, out_dur)))
             post.emoji_size = size
 
-        graph = build_video_graph(spec, layout, track, workdir, band=band, logo_idx=logo_idx, stream=stream, motion=motion, post=post)
+        graph = build_video_graph(spec, layout, track, workdir, band=band, logo_idx=logo_idx, stream=stream, motion=motion, post=post, view=view)
         measured = None
         if spec.normalise_audio and spec.has_audio:  # two-pass loudness: measure the finished mix first
             first = build_audio_graph(spec, music_idx=music_idx, sound_idx=sound_idx, sfx_idx=sfx_idx, post=post, measure_only=True)
@@ -656,7 +824,7 @@ def render_clip(
 
         def prog(p: float) -> None:
             if on_progress:
-                on_progress(0.15 + 0.85 * p)
+                on_progress(done + (1 - done) * p)
 
         _run_in(workdir, args, out_dur, prog, cancel)
         os.replace(part, out_path)  # atomic: a finished file is either complete or absent
@@ -670,12 +838,36 @@ def render_clip(
             "censored": len(post.mute),
             "segments": [[round(a, 3), round(b, 3)] for a, b in timeline.segments] if timeline.cut else None,
         }
-        return RenderResult(out_path, layout, track.face_ratio if track else 0.0, bt, [c.as_dict() for c in cues], stream, polish, round(out_dur, 3))
+        return RenderResult(out_path, layout, track.face_ratio if track else 0.0, bt, [c.as_dict() for c in cues], stream, polish, round(out_dur, 3), view.stats if view else None)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
         part = out_path.with_name(out_path.stem + ".part.mp4")
         if part.exists():
             part.unlink(missing_ok=True)
+
+
+def plan_game_view(spec: RenderSpec, layout: str, stream: dict | None, *, cancel: CancelToken = NEVER, on_progress=None, download: bool = True) -> ViewPlan | None:
+    """The character-following crop for a gaming layout; None for other layouts or without the detector."""
+    if layout not in ("stream", "game43") or (layout == "stream" and not stream) or not spec.follow_action or spec.detector_dir is None:
+        return None
+    if (stream or {}).get("game_follow") is False:
+        return None
+    if not download and not (spec.detector_dir / gametrack.MODEL_NAME).exists():
+        return None
+    model = gametrack.ensure_model(spec.detector_dir)
+    if model is None:
+        return None
+    w, h = spec.out_size()
+    p = game_panels(layout, w, h, stream)
+    gw, gh = crop_size(spec.src_w, spec.src_h, w / p.game_h)
+    try:
+        seen = gametrack.scan(spec.src, spec.start, spec.end, gametrack.Detector(model), cancel=cancel, on_progress=on_progress)
+        return gametrack.plan_view(seen, src_w=spec.src_w, src_h=spec.src_h, crop_w=gw, crop_h=gh, cam=(stream or {}).get("cam"), duration=spec.duration, out_fps=spec.fps(), forced_full=spec.full_frame)
+    except Cancelled:
+        raise
+    except Exception as e:  # never fail a render because the character couldn't be followed
+        log.warning("Character tracking failed, following motion instead: %s", e)
+        return None
 
 
 def _run_in(cwd: Path, args: list[str], duration: float, on_progress, cancel: CancelToken) -> None:
@@ -715,12 +907,23 @@ def render_preview_frame(spec: RenderSpec, t: float, out_jpg: Path) -> Path:
     workdir = Path(tempfile.mkdtemp(prefix="preview_", dir=out_jpg.parent))
     try:
         stream = STREAM_DEFAULTS | (spec.stream or {}) if (spec.stream or {}).get("cam") else None
-        layout = spec.layout if spec.layout in ("center", "blur") else ("stream" if spec.layout in ("stream", "auto") and stream else ("blur" if spec.auto_fallback == "blur" and spec.layout == "auto" else "center"))
+        if stream is None and spec.layout in ("stream", "game43"):  # never rendered yet: look for the webcam
+            try:
+                stream = stream_settings(spec, detect_faces(spec.src, spec.start, min(spec.end, spec.start + 12)))
+            except Exception as e:
+                log.warning("Preview: webcam detection failed: %s", e)
+        if spec.layout == "game43" and ASPECTS[spec.aspect] < 0.7:
+            layout = "game43"
+        else:
+            layout = spec.layout if spec.layout in ("center", "blur") else ("stream" if spec.layout in ("stream", "auto") and stream else ("blur" if spec.auto_fallback == "blur" and spec.layout == "auto" else "center"))
         sub = RenderSpec(**{**spec.__dict__, "start": spec.start + t, "end": spec.start + t + 1.0})
         sub.words = [CapWord(w.w, w.s - t, w.e - t) for w in spec.words if w.e > t]
         sub.segments = None
+        sub.full_frame = [(a - t, b - t) for a, b in spec.full_frame if b > t]
         if sub.hook:
-            sub.hook = HookText(sub.hook.text, max(0.0, sub.hook.duration - t), sub.hook.y, sub.hook.style)
+            sub.hook = replace(sub.hook, duration=max(0.0, sub.hook.duration - t), animate=False)
+            if sub.hook.design is not None and not sub.hook.design.whole_clip and sub.hook.duration <= 0:
+                sub.hook = None
         if sub.end_text:  # keep it starting where it would in the full clip
             e = sub.end_text
             sub.end_text = EndText(e.text, e.duration, e.y, e.style, e.look, end_start(e, spec.duration) - t)
@@ -734,10 +937,11 @@ def render_preview_frame(spec: RenderSpec, t: float, out_jpg: Path) -> Path:
         _link_fonts(workdir)
         inputs = Inputs()
         inputs.add(["-ss", f"{spec.start + t:.3f}", "-i", str(spec.src)])
-        logo_idx = inputs.add(logo_input_args(spec.logo, sub.fps())) if spec.logo and spec.logo.get("file") else None
+        logo_idx = inputs.add(_preview_logo_args(spec.logo, sub.fps(), t)) if spec.logo and spec.logo.get("file") else None
         post = plan_post(sub, Timeline.full(sub.duration), layout=layout)
         post.zooms = []
-        graph = build_video_graph(sub, layout, None, workdir, band=band, logo_idx=logo_idx, stream=stream, post=post)
+        view = plan_game_view(sub, layout, stream, download=False)
+        graph = build_video_graph(sub, layout, None, workdir, band=band, logo_idx=logo_idx, stream=stream, post=post, view=view)
         (workdir / "graph.txt").write_text(graph)
         tmp = out_jpg.with_suffix(".part.jpg")
         _run_in(workdir, [*inputs.args, "-/filter_complex", "graph.txt", "-map", "[v]", "-frames:v", "1", "-q:v", "3", "-update", "1", str(tmp)], 1.0, lambda p: None, NEVER)
@@ -745,6 +949,19 @@ def render_preview_frame(spec: RenderSpec, t: float, out_jpg: Path) -> Path:
         return out_jpg
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _preview_logo_args(logo: dict, fps: float, t: float) -> list[str]:
+    """Logo input for a still frame. A video logo often slides in, so its first frame shows nothing: take it
+    from the moment being previewed, and at least a few seconds in, where it has arrived."""
+    args = logo_input_args(logo, fps)
+    if not is_video(logo["file"]):
+        return args
+    try:
+        length = ff.probe(Path(logo["file"])).duration
+    except Exception:
+        return args
+    return ["-ss", f"{max(t, 3.0) % length if length > 0 else 0:.3f}", *args]
 
 
 def make_thumbnail(video: Path, out_jpg: Path, t: float = 1.0) -> Path:
