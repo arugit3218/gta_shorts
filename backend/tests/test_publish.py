@@ -67,7 +67,7 @@ class FakeYouTube:
                     self.inserts += 1
                     vid = f"vid{self.inserts:08d}"
                     m = s["meta"]
-                    self.videos[vid] = {"id": vid, "snippet": m["snippet"], "status": {"uploadStatus": "uploaded"} | m["status"], "paidProductPlacementDetails": {} if self.ignore_paid else m["paidProductPlacementDetails"]}
+                    self.videos[vid] = {"id": vid, "snippet": m["snippet"] | {"channelId": "UC1"}, "status": {"uploadStatus": "uploaded"} | m["status"], "paidProductPlacementDetails": {} if self.ignore_paid else m["paidProductPlacementDetails"]}
                     s["video"] = vid
                 if act == "drop_after":
                     raise httpx.ReadError("lost")
@@ -179,13 +179,14 @@ def test_many_chunks_and_restart_midway(env, monkeypatch):
     assert j["state"] == "posted" and fake.inserts == 1 and len(fake.sessions) == 1
 
 
-def test_killed_after_last_byte_finds_the_video(env):
+def test_killed_after_last_byte_finds_the_video(env, monkeypatch):
     _, pub, w, fake = env
+    monkeypatch.setattr(worker, "SERVER_TRIES", 1)
     jid = make(pub)[0]["id"]
     fake.fail = ["drop_after"]
     orig = youtube.YouTube.upload_status
     try:
-        youtube.YouTube.upload_status = lambda *a: (_ for _ in ()).throw(youtube.NetworkError())
+        youtube.YouTube.upload_status = lambda *a: (_ for _ in ()).throw(youtube.NetworkError(server=True))
         j = run(w, jid)
     finally:
         youtube.YouTube.upload_status = orig
@@ -210,15 +211,53 @@ def test_session_gone_after_last_byte_asks(env):
     assert run(w, jid)["state"] == "posted" and fake.inserts == 1
 
 
+def test_offline_keeps_the_job_and_holds_the_queue(env, monkeypatch):
+    _, pub, w, fake = env
+    jid = make(pub)[0]["id"]
+    good = pub.yt
+
+    def offline(req):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(pub, "yt", lambda cid: youtube.YouTube(lambda force: "tok", httpx.Client(transport=httpx.MockTransport(offline))))
+    for _ in range(worker.SERVER_TRIES + 2):  # however long it lasts
+        j = run(w, jid)
+        assert j["state"] == "waiting" and j["code"] == "network"
+    assert pub.held() and not w._start_one()
+    monkeypatch.setattr(pub, "yt", good)
+    pub.resume()  # "Try now"
+    assert not pub.held() and run(w, jid)["state"] == "posted"
+
+
+def test_cancel_while_waiting_for_the_network(env, monkeypatch):
+    _, pub, w, fake = env
+    jid = make(pub)[0]["id"]
+
+    def offline(req):
+        pub.cancel(jid)
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(pub, "yt", lambda cid: youtube.YouTube(lambda force: "tok", httpx.Client(transport=httpx.MockTransport(offline))))
+    assert run(w, jid)["state"] == "cancelled"
+
+
+def test_disconnected_channel_posts_can_be_taken_off_the_list(env):
+    _, pub, w, _f = env
+    j = run(w, make(pub, times=[time.time() + 7200], mode="spaced")[0]["id"])
+    with pytest.raises(InvalidInput):
+        pub.dismiss(j["id"])
+    pub.disconnect("ch")
+    assert pub.dismiss(j["id"])["state"] == "cancelled"
+
+
 def test_refusal_is_final_and_quota_pauses(env):
     _, pub, w, fake = env
     jid = make(pub)[0]["id"]
     fake.fail = [httpx.Response(403, json={"error": {"errors": [{"reason": "quotaExceeded"}]}})]
     j = run(w, jid)
-    assert j["state"] == "failed" and j["code"] == "quota" and not j["session_url"] and not j["final_sent"]
+    assert j["state"] == "waiting" and j["code"] == "quota" and not j["session_url"] and not j["final_sent"]
     assert pub.paused and not w._start_one()
     pub.resume()
-    pub.retry(jid, None)
     assert run(w, jid)["state"] == "posted"
 
 

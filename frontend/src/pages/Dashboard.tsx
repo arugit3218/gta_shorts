@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { Icon, type IconName } from "../components/Icon";
-import { Alert, Bar, JobTime, plural } from "../components/ui";
+import { Alert, Bar, JobTime, attempt, plural, useDialogs, useToast } from "../components/ui";
 import { fmtMB } from "../format";
 import { usePoll } from "../hooks";
 import type { Dashboard } from "../types";
@@ -11,7 +11,17 @@ const DISMISS_KEY = "clipstudio.gettingStarted.dismissed";
 
 /** Home (R3): what needs you right now, then recent work. */
 export default function Home() {
-  const { data, error } = usePoll(api.dashboard, [], 3000);
+  const { data, error, refresh } = usePoll(api.dashboard, [], 3000);
+  const toast = useToast();
+  const { confirm } = useDialogs();
+  const cancel = async (j: Dashboard["active_jobs"][number]) => {
+    if (j.kind === "process" && !(await confirm({ title: "Cancel this processing?", body: "Finished steps (download, transcript) are kept and reused if you start it again.", confirm: "Cancel processing", cancel: "Keep going" }))) return;
+    await attempt(toast, async () => {
+      await api.cancelJob(j.id);
+      toast("Cancelling…");
+      await refresh();
+    });
+  };
   const sys = usePoll(api.system, [], 10000).data;
   const [dismissed, setDismissed] = useState(() => {
     try {
@@ -150,14 +160,19 @@ export default function Home() {
               const p = data.recent.find((r) => r.id === j.project_id);
               const stage = j.stage ? j.stages[j.stage]?.label : null;
               return (
-                <Link key={j.id} to={`/projects/${j.project_id}`} className="stack sm" style={{ color: "inherit" }}>
-                  <div className="row between">
-                    <strong className="ellipsis">{p?.name ?? (j.kind === "render" ? "Rendering a clip" : "Video")}</strong>
-                    <span className="small muted">{j.status === "queued" ? "Waiting" : `${stage ?? "Working"} · ${Math.round(j.progress * 100)}%`}</span>
-                  </div>
-                  <Bar value={j.progress} />
-                  <JobTime job={j} />
-                </Link>
+                <div key={j.id} className="row" style={{ gap: 12 }}>
+                  <Link to={`/projects/${j.project_id}`} className="stack sm" style={{ color: "inherit", flex: 1, minWidth: 0 }}>
+                    <div className="row between">
+                      <strong className="ellipsis">{p?.name ?? (j.kind === "render" ? "Rendering a clip" : "Video")}</strong>
+                      <span className="small muted">{j.status === "queued" ? "Waiting" : `${stage ?? "Working"} · ${Math.round(j.progress * 100)}%`}</span>
+                    </div>
+                    <Bar value={j.progress} />
+                    <JobTime job={j} />
+                  </Link>
+                  <button className="btn sm ghost" onClick={() => cancel(j)} aria-label={`Cancel ${p?.name ?? "this job"}`}>
+                    Cancel
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -204,7 +219,7 @@ function buildTodos(d: Dashboard): Todo[] {
   for (const v of t.failed_videos) out.push({ key: `fv-${v.id}`, group: "fix", icon: "x", tone: "danger", title: `Video failed: ${v.name}`, detail: v.error ?? undefined, to: `/projects/${v.id}`, cta: "Open" });
   for (const r of t.failed_renders) out.push({ key: `fr-${r.id}`, group: "fix", icon: "x", tone: "danger", title: `Render failed: ${r.title || "a clip"}`, to: `/clips/${r.id}`, cta: "Open" });
   for (const c of t.reconnect ?? []) out.push({ key: `rc-${c.id}`, group: "fix", icon: "alert", tone: "warn", title: `Reconnect ${c.name}`, detail: "YouTube needs you to sign in again. Posts to this channel are on hold.", to: "/settings?view=basic#posting", cta: "Reconnect" });
-  for (const j of t.posting ?? []) out.push({ key: `pj-${j.id}`, group: "fix", icon: "alert", tone: j.state === "failed" ? "danger" : "warn", title: `${j.state === "failed" ? "YouTube post failed" : j.state === "check" ? "Check a YouTube post" : j.state === "posted" ? "YouTube removed a post" : "YouTube post needs you"}: ${j.title}`, detail: j.error ?? undefined, to: j.campaign_id && j.state !== "posted" ? `/campaigns/${j.campaign_id}?tab=queue` : `/clips/${j.clip_id}?tab=post`, cta: "Open" });
+  for (const j of t.posting ?? []) out.push({ key: `pj-${j.id}`, group: "fix", icon: "alert", tone: j.state === "failed" ? "danger" : "warn", title: `${j.state === "failed" ? "YouTube post failed" : j.state === "check" ? "Check a YouTube post" : j.state === "posted" ? "YouTube removed a post" : "YouTube post needs you"}: ${j.title}`, detail: j.error ?? undefined, to: `/clips/${j.clip_id}?tab=post`, cta: "Open" });
   if (t.claude_waiting?.n) out.push({ key: "claude", group: "review", icon: "sparkles", tone: "accent", title: `${plural(t.claude_waiting.n, "video")} waiting for Claude`, detail: `In Claude Desktop, say: “${t.claude_waiting.prompt}”`, to: `/projects/${t.claude_waiting.videos[0].id}`, cta: "Open" });
   for (const v of t.no_clips ?? []) out.push({ key: `nc-${v.id}`, group: "review", icon: "scissors", tone: "warn", title: `No clips found in ${v.name}`, detail: `${v.campaign ? `${v.campaign} · ` : ""}nothing cleared your minimum score. Add one by hand, try AI picks, or lower the minimum.`, to: `/projects/${v.id}`, cta: "Open" });
   for (const r of t.review) out.push({ key: `rv-${r.project_id}`, group: "review", icon: "eye", tone: "accent", title: `${plural(r.n, "clip")} to approve or reject`, detail: where(r.name, r.campaign), to: `/projects/${r.project_id}`, cta: "Review" });

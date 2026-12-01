@@ -87,7 +87,7 @@ export default function CampaignView() {
     setB((x) => {
       if (!x) return c.brief;
       const sl = c.brief.logo;
-      const logo = x.logo.has_file || !sl.has_file ? { ...x.logo, file_name: sl.file_name, has_file: sl.has_file, animated: sl.animated, image_w: sl.image_w, image_h: sl.image_h } : sl;
+      const logo = x.logo.has_file || !sl.has_file ? { ...x.logo, file_name: sl.file_name, has_file: sl.has_file, animated: sl.animated, image_w: sl.image_w, image_h: sl.image_h, crop: sl.crop, key_color: sl.key_color } : sl;
       const mine = new Map(x.sounds.map((s) => [s.id, s]));
       const sounds = c.brief.sounds.map((s) => ({ ...s, ...(mine.has(s.id) ? { name: mine.get(s.id)!.name, start: mine.get(s.id)!.start } : {}) }));
       return { ...x, logo, sounds, name: c.brief.name, style: c.brief.style, intensity: c.brief.intensity, max_clips: c.brief.max_clips, layout: c.brief.layout, caption_preset: c.brief.caption_preset };
@@ -97,7 +97,7 @@ export default function CampaignView() {
     setSaving(true);
     try {
       const { logo, sounds, ...rest } = b;
-      const { file_name: _f, has_file: _h, animated: _a, image_w: _w, image_h: _ih, ...logoEdit } = logo;
+      const { file_name: _f, has_file: _h, animated: _a, image_w: _w, image_h: _ih, crop: _c, key_color: _k, ...logoEdit } = logo;
       const c = await api.patchCampaign(id, { name: b.name, brief: { ...rest, logo: logoEdit, sounds: sounds.map((s) => ({ id: s.id, name: s.name, start: s.start })) } });
       applyServer(c);
       toast("Saved. Clips that need it are marked for re-render.");
@@ -951,7 +951,7 @@ function StyleDialog({ camp, maxClips, onClose, onSaved }: { camp: Campaign; max
                 </option>
               ))}
           </select>
-          <span className="hint">Fine-tune fonts and colours per clip in the editor (Captions &amp; text tab).</span>
+          <span className="hint">Fine-tune fonts and colours per clip in the editor (Captions tab).</span>
         </div>
       </div>
     </Modal>

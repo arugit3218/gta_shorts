@@ -8,7 +8,7 @@ Branch `auto-posting`. Package `backend/clipstudio/publish/`, routes `api/publis
 - **Never twice:** the resumable session and "last bytes sent" are stored. After a crash the session is asked first; if the answer is lost after the last bytes, the job becomes `check` and the person decides.
 - **Rechecked before upload:** approval, render, file identity, compliance, posted by hand, time not passed. In-app-sound campaigns and silent music edits can't be uploaded (the sound is added in the app).
 - **Paid promotion:** Google's upload reference doesn't list the field as writable, so an immediate post is held private until YouTube's answer confirms it; otherwise it stays private with a note.
-- **Schedule:** uploaded private with `publishAt`; "posted" only once YouTube reports it public (checked every minute after its time, flagged after 15). Quota errors pause all posting.
+- **Schedule:** uploaded private with `publishAt`; "posted" only once YouTube reports it public (checked every minute after its time, flagged after 15). Quota errors pause all posting. When YouTube can't be reached, jobs stay waiting and the queue tries again (1, 2, then every 5 minutes); only an upload Google keeps answering with a server error is given up.
 - **Not built:** thumbnail upload (there is no cover feature yet); other platforms.
 - `tests/test_publish.py` runs against a fake YouTube. Never run against the real API.
 

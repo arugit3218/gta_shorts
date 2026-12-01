@@ -108,6 +108,8 @@ class UserSettings(BaseModel):
     mode: Mode = Mode.low
     # Where sources, renders and temp files live. Can be an external SSD.
     work_dir: str = ""
+    # Working folders used before this one (set by the app): videos made there stay there and are still found.
+    past_work_dirs: list[str] = []
     transcription_model: str = "mlx-community/parakeet-tdt-0.6b-v2"
     transcription_chunk_seconds: int = 120
     output_height: Literal[720, 1080] = 720
@@ -250,8 +252,25 @@ class Paths:
         p.mkdir(parents=True, exist_ok=True)
         return p
 
+    def work_roots(self) -> list[Path]:
+        """The working folder in use, then the ones used before it (newest first), then the built-in one."""
+        past = [Path(p) for p in reversed(self.settings.get().past_work_dirs)]
+        return list(dict.fromkeys([self.work, *past, self.home / "work"]))
+
+    def find_project_dir(self, project_id: str) -> Path:
+        """Where a project's files are (nothing is created). A video stays in the working folder it was made in,
+        so changing the folder doesn't lose its transcript or clips."""
+        dirs = [root / "projects" / project_id for root in self.work_roots()]
+        for d in dirs:
+            if (d / "transcript.json").is_file():
+                return d
+        for d in dirs:
+            if d.is_dir() and any(d.iterdir()):
+                return d
+        return dirs[0]
+
     def project_dir(self, project_id: str) -> Path:
-        p = self.work / "projects" / project_id
+        p = self.find_project_dir(project_id)
         p.mkdir(parents=True, exist_ok=True)
         return p
 

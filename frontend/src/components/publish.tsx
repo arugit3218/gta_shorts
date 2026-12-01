@@ -60,7 +60,49 @@ export function usePublishJobs(q: { campaign_id?: string; clip_id?: string }, on
     last.current = null;
   }, [q.campaign_id, q.clip_id]);
   const byClip = useMemo(() => new Map(jobs.map((j) => [j.clip_id, j])), [jobs]);
-  return { jobs, byClip, paused: p.data?.paused ?? null, refresh: p.refresh, loaded: !!p.data };
+  return { jobs, byClip, paused: p.data?.paused ?? null, retryAt: p.data?.retry_at ?? null, retryWhy: p.data?.retry_why ?? null, refresh: p.refresh, loaded: !!p.data };
+}
+
+/** Rejecting a clip must stop these: they would still go public. */
+const GOES_PUBLIC: PublishJob["state"][] = ["waiting", "uploading", "scheduled"];
+/** A video YouTube already has (or is receiving): changing the clip doesn't change it. */
+const SENT: PublishJob["state"][] = ["uploading", "check", "uploaded", "scheduled"];
+export const isOnYouTube = (c: Clip) => !!c.publish && SENT.includes(c.publish.state) && !c.posted?.shorts;
+
+/** Before clips are rejected: if any is on its way to YouTube, offer to cancel those posts. False = don't reject. */
+export function useRejectGuard() {
+  const toast = useToast();
+  const { confirm } = useDialogs();
+  return async (clips: Clip[]): Promise<boolean> => {
+    const going = clips.filter((c) => c.status !== "rejected" && c.publish && GOES_PUBLIC.includes(c.publish.state) && !c.posted?.shorts);
+    if (!going.length) return true;
+    const one = going.length === 1;
+    const ok = await confirm({
+      title: one ? "This clip is on its way to YouTube" : `${going.length} of these clips are on their way to YouTube`,
+      body: `Rejecting a clip doesn't stop its post by itself. Cancel ${one ? "the post" : "those posts"} too? A video already on YouTube stays there as private.`,
+      confirm: `Cancel ${one ? "the post" : "the posts"} and reject`,
+      cancel: "Keep as is",
+      danger: true,
+    });
+    if (!ok) return false;
+    return attempt(toast, async () => {
+      for (const c of going) {
+        const job = (await api.publishJobs({ clip_id: c.id })).jobs.find((j) => GOES_PUBLIC.includes(j.state));
+        if (job) await api.cancelPost(job.id);
+      }
+    });
+  };
+}
+
+/** For dialogs that change many clips at once. */
+export function OnYouTubeNote({ clips }: { clips: Clip[] }) {
+  const n = clips.filter(isOnYouTube).length;
+  if (!n) return null;
+  return (
+    <Alert kind="warn">
+      {n === 1 ? "One of these clips is" : `${n} of these clips are`} already on YouTube (scheduled or private). Changes here don't change {n === 1 ? "that video" : "those videos"}: it goes out as it was uploaded.
+    </Alert>
+  );
 }
 
 /** Small badge for clip cards. */
@@ -111,6 +153,10 @@ export function JobStatus({ job, paused, onChange }: { job: PublishJob; paused: 
       }
     });
   const expired = job.channel_status !== "connected" && (isLive(job) || job.can_retry);
+  const gone = job.channel_status === "disconnected";
+  // nothing can be changed or checked on a disconnected channel, so those can be taken off the list too
+  const removable = job.state === "failed" || job.state === "uploaded" || (gone && (job.state === "scheduled" || job.state === "check" || job.state === "waiting"));
+  const timePassed = job.publish_at != null && job.publish_at < Date.now() / 1000 + 300;
   const note = job.error && (job.state === "failed" || job.state === "check" || job.state === "uploaded" || job.code);
   const makePublic = async () => {
     if (await confirm({ title: "Make it public now?", body: `“${job.title}” becomes visible to everyone on ${job.channel_name}.`, confirm: "Make public" })) run(() => api.makePublic(job.id), "It's public on YouTube");
@@ -120,7 +166,7 @@ export function JobStatus({ job, paused, onChange }: { job: PublishJob; paused: 
       <div className="row wrap" style={{ gap: 8 }}>
         {job.state === "waiting" && (
           <span className={`badge ${paused || expired ? "warn" : "accent"}`}>
-            <Icon name="clock" size={11} /> {expired ? "Waiting for the login" : paused ? "Paused" : "Waiting to upload"}
+            <Icon name="clock" size={11} /> {expired ? "Waiting for the login" : paused ? "Paused" : job.code === "network" ? "Waiting for the connection" : "Waiting to upload"}
           </span>
         )}
         {job.state === "uploading" && (
@@ -156,7 +202,15 @@ export function JobStatus({ job, paused, onChange }: { job: PublishJob; paused: 
       {note && <span className={`small ${job.state === "failed" || job.state === "posted" ? "danger-text" : "warn-text"}`}>{job.error}</span>}
       {expired && (
         <span className="small">
-          <Link to="/settings?view=basic#posting">Reconnect {job.channel_name}</Link> to {job.state === "waiting" ? "continue" : "change this post"}.
+          {gone ? (
+            <>
+              {job.channel_name} is disconnected. <Link to="/settings?view=basic#posting">Connect it again</Link> to change this post, or press Stop following.
+            </>
+          ) : (
+            <>
+              <Link to="/settings?view=basic#posting">Reconnect {job.channel_name}</Link> to {job.state === "waiting" ? "continue" : "change this post"}.
+            </>
+          )}
         </span>
       )}
       <div className="row wrap" style={{ gap: 6 }}>
@@ -189,7 +243,7 @@ export function JobStatus({ job, paused, onChange }: { job: PublishJob; paused: 
           </>
         )}
         {job.can_retry &&
-          (job.code === "missed" ? (
+          (job.code === "missed" || timePassed ? (
             <>
               <button className="btn sm" disabled={busy || expired} onClick={() => setTiming("retry")}>
                 <Icon name="clock" /> New time
@@ -245,16 +299,20 @@ export function JobStatus({ job, paused, onChange }: { job: PublishJob; paused: 
             <Icon name="link" /> Open in Studio
           </a>
         )}
-        {(job.state === "failed" || job.state === "uploaded") && (
+        {removable && (
           <button
             className="btn sm ghost"
             disabled={busy}
-            title={job.video_id ? "ClipStudio stops following it. The video stays on YouTube as it is." : "Clear this message"}
+            title={job.video_id || gone ? "ClipStudio stops following it. Anything on YouTube stays as it is." : "Clear this message"}
             onClick={async () => {
-              if (!job.video_id || (await confirm({ title: "Stop following this video?", body: "It stays on YouTube as it is. ClipStudio no longer checks it, and the clip can be posted again.", confirm: "Stop following" }))) run(() => api.dismissPost(job.id));
+              const body =
+                job.state === "scheduled"
+                  ? "It is still scheduled on YouTube and will go public at its time. ClipStudio stops following it, and the clip can be posted again."
+                  : "Anything already on YouTube stays as it is. ClipStudio no longer checks it, and the clip can be posted again.";
+              if ((!job.video_id && !gone) || (await confirm({ title: "Stop following this post?", body, confirm: "Stop following" }))) run(() => api.dismissPost(job.id));
             }}
           >
-            {job.video_id ? "Stop following" : "Dismiss"}
+            {job.video_id || gone ? "Stop following" : "Dismiss"}
           </button>
         )}
       </div>
@@ -301,28 +359,33 @@ function TimeDialog({ initial, onClose, onPick }: { initial: number | null; onCl
 }
 
 /** Paused / login / progress line above the queue. */
-export function PublishBar({ jobs, paused, onChange }: { jobs: PublishJob[]; paused: string | null; onChange: () => Promise<void> | void }) {
+export function PublishBar({ jobs, paused, retryAt, retryWhy, onChange }: { jobs: PublishJob[]; paused: string | null; retryAt?: number | null; retryWhy?: string | null; onChange: () => Promise<void> | void }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const n = (s: PublishJob["state"]) => jobs.filter((j) => j.state === s).length;
   const [waiting, uploading] = [n("waiting"), n("uploading")];
   if (!paused && !waiting && !uploading) return null;
+  const offline = !paused && !uploading && !!retryAt;
   const flip = () =>
     attempt(toast, async () => {
       setBusy(true);
       try {
-        await (paused ? api.resumePosting() : api.pausePosting());
+        await (paused || offline ? api.resumePosting() : api.pausePosting());
         await onChange();
       } finally {
         setBusy(false);
       }
     });
   return (
-    <div className={`pub-bar ${paused ? "paused" : ""}`} role="status">
+    <div className={`pub-bar ${paused || offline ? "paused" : ""}`} role="status">
       <span className="small">
         {paused ? (
           <>
             <b>Posting is paused.</b> {paused}
+          </>
+        ) : offline ? (
+          <>
+            <b>{retryWhy ?? "Couldn't reach YouTube."}</b> Trying again at {new Date(retryAt! * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · {waiting} waiting
           </>
         ) : (
           <>
@@ -332,8 +395,8 @@ export function PublishBar({ jobs, paused, onChange }: { jobs: PublishJob[]; pau
           </>
         )}
       </span>
-      <button className="btn sm" disabled={busy} onClick={flip} title={paused ? undefined : "Uploads already running finish; nothing new starts"}>
-        {busy ? <Spinner /> : null} {paused ? "Resume" : "Pause"}
+      <button className="btn sm" disabled={busy} onClick={flip} title={paused || offline ? undefined : "Uploads already running finish; nothing new starts"}>
+        {busy ? <Spinner /> : null} {paused ? "Resume" : offline ? "Try now" : "Pause"}
       </button>
     </div>
   );
@@ -464,6 +527,11 @@ export function PublishDialog({ clipIds, status, onClose, onDone }: { clipIds: s
 
   const shown = useMemo(() => (order === "score" && rows ? [...rows].sort((a, b) => b.clip.score - a.clip.score) : rows ?? []), [rows, order]);
   const set = (id: string, p: Partial<Row>) => setRows((rs) => rs?.map((r) => (r.clip.clip_id === id ? { ...r, ...p } : r)) ?? null);
+  const leaveOut = (id: string) => {
+    // down to one clip: its two choices are "Now" and "At a time"
+    if (n === 2) setMode((m) => (m === "sequence" || (m === "spaced" && startNow) ? "all" : m));
+    setRows((x) => x?.filter((y) => y.clip.clip_id !== id) ?? null);
+  };
   const move = (i: number, by: number) => {
     const next = [...shown];
     const j = i + by;
@@ -712,7 +780,7 @@ export function PublishDialog({ clipIds, status, onClose, onDone }: { clipIds: s
                           <button type="button" className="btn sm ghost icon pub-up" aria-label={`Move “${r.title}” later`} title="Later" disabled={i === n - 1} onClick={() => move(i, 1)}>
                             <Icon name="chevronRight" />
                           </button>
-                          <button type="button" className="btn sm ghost icon" aria-label={`Leave out “${r.title}”`} title="Leave it out" onClick={() => setRows((x) => x?.filter((y) => y.clip.clip_id !== r.clip.clip_id) ?? null)}>
+                          <button type="button" className="btn sm ghost icon" aria-label={`Leave out “${r.title}”`} title="Leave it out" onClick={() => leaveOut(r.clip.clip_id)}>
                             <Icon name="x" />
                           </button>
                         </span>
@@ -941,7 +1009,7 @@ export function PostingCard({ s, set }: { s: Settings; set: <K extends keyof Set
                 className="btn sm ghost"
                 disabled={!!busy}
                 onClick={async () => {
-                  const bits = [c.waiting ? `${plural(c.waiting, "clip")} waiting to upload will be cancelled.` : "", c.scheduled ? `${plural(c.scheduled, "scheduled clip")} will still go public; you'd change ${c.scheduled === 1 ? "it" : "them"} in YouTube Studio.` : ""].filter(Boolean);
+                  const bits = [c.waiting ? `${plural(c.waiting, "clip")} waiting to upload will be cancelled.` : "", c.scheduled ? `${plural(c.scheduled, "scheduled clip")} will still go public. Change ${c.scheduled === 1 ? "it" : "them"} in YouTube Studio; Stop following on the clip takes it off ClipStudio's list.` : ""].filter(Boolean);
                   if (await confirm({ title: `Disconnect ${c.name}?`, body: `${bits.join(" ")} The login is deleted from this Mac. To also remove ClipStudio from your Google account, use myaccount.google.com → Security → Third-party connections.`.trim(), confirm: "Disconnect", danger: true })) run(`del-${c.id}`, () => api.disconnectChannel(c.id), "Disconnected");
                 }}
               >

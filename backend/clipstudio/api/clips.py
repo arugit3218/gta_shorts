@@ -17,7 +17,7 @@ from ..errors import InvalidInput, NotFound
 from ..campaigns import posting
 from ..campaigns import service as campaign_service
 from ..campaigns.service import campaign_brief, features
-from ..jobs.pipeline import clip_words, find_section, media_for_clip, render_signature, render_spec
+from ..jobs.pipeline import clip_words, find_section, keep_caption_span, media_for_clip, render_signature, render_spec
 from ..jobs.worker import Worker
 from ..media.hooks import FONTS, HookDesign
 from ..media.hooks import PRESETS as PRESETS_HOOK
@@ -44,6 +44,7 @@ def public_clip(c: dict, feat: dict | None = None, *, posted: dict | None = None
     out["hashtags"] = c["meta"].get("hashtags", [])
     edit = dict(c["edit"])
     edit.pop("caption_words", None)
+    edit.pop("caption_span", None)
     edit["has_caption_edits"] = bool(c["edit"].get("caption_words"))
     edit["music_file"] = Path(edit.pop("music_path")).name if edit.get("music_path") else None
     out["edit"] = edit
@@ -168,9 +169,13 @@ def patch_clip(clip_id: str, body: ClipPatch, c: AppContext = Depends(ctx)):
     trash: list[Path] = []  # uploaded music replaced by this edit: deleted only once it is saved
     if body.edit is not None:
         edit = merge_edit(edit, body.edit, trash=trash)
+    if "start" in upd or "end" in upd:
+        edit = keep_caption_span(edit, clip["start"], clip["end"])
     if body.reset_captions:
         edit.pop("caption_words", None)
+        edit.pop("caption_span", None)
     if body.caption_words is not None:
+        edit["caption_span"] = [clip["start"], clip["end"]]  # the range the editor showed
         ws = sorted((w.model_dump() for w in body.caption_words if w.w.strip()), key=lambda w: w["s"])
         edit["caption_words"] = [{"w": w["w"].strip(), "s": round(w["s"], 3), "e": round(max(w["e"], w["s"] + 0.05), 3)} for w in ws]
     if body.remove_music and edit.get("music_path"):

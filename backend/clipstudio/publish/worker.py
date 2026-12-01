@@ -17,7 +17,9 @@ TICK = 2.0
 CHECK_EVERY = 60.0
 LATE = 15 * 60  # still not public this long after its time: say so
 MISSED = 60  # fewer than this many seconds to its time: too late to begin
-BACKOFF = (2, 5, 15, 30, 60)
+BACKOFF = (2, 5, 15, 30, 60)  # quick retries inside one try
+RETRY_AFTER = (60, 120, 300)  # then, while YouTube stays unreachable, the whole queue waits this long
+SERVER_TRIES = 5  # an upload Google keeps answering with its own error is given up after this many rounds
 
 
 class Stopped(Exception):
@@ -33,6 +35,7 @@ class PublishWorker:
         self.pub = pub
         self.stop_event = threading.Event()
         self._threads: dict[str, threading.Thread] = {}
+        self._rounds: dict[str, int] = {}  # job → rounds lost to network trouble
         self._main: threading.Thread | None = None
         self._checker: threading.Thread | None = None
 
@@ -80,7 +83,7 @@ class PublishWorker:
         pub = self.pub
         with pub.lock:
             self._threads = {k: t for k, t in self._threads.items() if t.is_alive()}
-            if self.stop_event.is_set() or pub.paused or len(self._threads) >= pub.ctx.settings.get().publish_parallel:
+            if self.stop_event.is_set() or pub.paused or pub.held() or len(self._threads) >= pub.ctx.settings.get().publish_parallel:
                 return False
             job = self.next_job()
             if job is None or job["id"] in self._threads:
@@ -104,10 +107,11 @@ class PublishWorker:
             pub.ctx.db.execute("UPDATE channels SET status = 'expired', error = ?, updated_at = ? WHERE id = (SELECT channel_id FROM publish_jobs WHERE id = ?) AND status = 'connected'", (str(e), time.time(), jid))
             self._set(jid, state="waiting", code="login", error=str(e))
         except YouTubeError as e:
-            if e.code == "quota":  # every other upload would hit the same limit
-                pub.pause(f"{e} Posting is paused; press Resume when you want to continue.")
             if isinstance(e, NetworkError):
-                self._give_up(jid, "network", str(e))  # the unfinished upload is kept: Retry continues it
+                self._network_trouble(jid, e)
+            elif e.code == "quota":  # every other upload would hit the same limit: all of them wait
+                pub.pause(f"{e} Posting is paused; press Resume when you want to continue.")
+                self._set(jid, state="waiting", code="quota", error=str(e), session_url=None, final_sent=0, progress=0)
             else:  # a clear refusal: no video was made, and the upload session is spent
                 self._set(jid, state="failed", code=e.code, error=str(e), session_url=None, final_sent=0, finished_at=time.time())
         except Exception as e:
@@ -126,6 +130,24 @@ class PublishWorker:
             if not self.stop_event.is_set():
                 raise
 
+    def _network_trouble(self, jid: str, e: NetworkError) -> None:
+        """The job keeps its place (and its unfinished upload) and the queue tries again later, so being offline
+        doesn't fail everything. Only an upload Google itself keeps refusing is given up."""
+        j = self.pub.job(jid)
+        rounds = self._rounds.get(jid, 0) + 1
+        if j["video_id"] or (e.server and rounds >= SERVER_TRIES):
+            self._rounds.pop(jid, None)
+            self._give_up(jid, "network", str(e))
+            return
+        self._rounds[jid] = rounds
+        self.pub.hold(RETRY_AFTER[min(rounds, len(RETRY_AFTER)) - 1], str(e))
+        self._set(jid, state="waiting", code="network", error=f"{e} It keeps its place and is tried again by itself.")
+
+    def _reached(self, jid: str) -> None:
+        """An upload is getting through again: no need to wait any longer."""
+        if self._rounds.pop(jid, None):
+            self.pub.release_hold()
+
     def _give_up(self, jid: str, code: str, msg: str) -> None:
         """Stop trying. If the last bytes already went out the video may exist, so it isn't simply "failed"."""
         j = self.pub.job(jid)
@@ -140,6 +162,23 @@ class PublishWorker:
         self._set(jid, state="failed", code=code, error=msg, finished_at=time.time())
 
     def run_job(self, jid: str) -> None:
+        try:
+            self._post(jid)
+        except CancelledByUser:  # pressed while checking, waiting for the network or sending
+            self._cancelled(jid)
+
+    def _cancelled(self, jid: str) -> None:
+        j = self.pub.job(jid)
+        if j["session_url"]:
+            try:
+                with self.pub.yt(j["channel_id"]) as yt:
+                    yt.drop_upload(j["session_url"])
+            except YouTubeError:  # it expires by itself, and an unfinished upload makes no video
+                pass
+        self._rounds.pop(jid, None)
+        self._set(jid, state="cancelled", error=None, code=None, session_url=None, progress=0, finished_at=time.time())
+
+    def _post(self, jid: str) -> None:
         pub = self.pub
         db = pub.ctx.db
         j = pub.job(jid)
@@ -203,10 +242,6 @@ class PublishWorker:
                             raise YouTubeError("YouTube kept dropping the upload. Try again later.", "network") from None
                         session = None
                         self._set(jid, session_url=None, progress=0)
-                    except CancelledByUser:
-                        yt.drop_upload(session)
-                        self._set(jid, state="cancelled", error=None, code=None, session_url=None, progress=0, finished_at=time.time())
-                        return
             self._finish(jid, yt, video)
 
     def _drop(self, yt, jid: str, j: dict) -> None:
@@ -215,19 +250,28 @@ class PublishWorker:
             self._set(jid, session_url=None, progress=0)
 
     def _send_file(self, jid: str, yt, session: str, f, offset: int, size: int) -> dict:
+        stalls = 0  # failures in a row that moved nothing
         while True:
             self._check_stop(jid)
             if size - offset <= youtube.CHUNK:
                 with self.pub.lock:  # from here a cancel comes too late (and is told so)
                     self._check_stop(jid)
                     self._set(jid, final_sent=1)
+            before = offset
             try:
                 offset, video = yt.upload_chunk(session, f, offset, size)
-            except NetworkError:
+            except NetworkError as e:
                 # unknown how much arrived: ask, then continue from there
                 offset, video = self._retry(jid, lambda: yt.upload_status(session, size), wait_first=True)
+                if video is None and offset <= before:
+                    stalls += 1
+                    if stalls > len(BACKOFF):
+                        raise e
             if video is not None:
                 return video
+            if offset > before:
+                stalls = 0
+                self._reached(jid)
             self._set(jid, progress=min(0.99, offset / max(1, size)))
 
     def _check_stop(self, jid: str) -> None:
@@ -241,8 +285,7 @@ class PublishWorker:
         """Run ``fn`` through short network problems. Safe to repeat: it never creates a second video."""
         for k in range(len(BACKOFF) + 1):
             if wait_first or k:
-                if self.stop_event.wait(BACKOFF[min(k, len(BACKOFF) - 1)]):
-                    raise Stopped()
+                self._wait(jid, BACKOFF[min(k, len(BACKOFF) - 1)])
             try:
                 return fn()
             except NetworkError:
@@ -250,7 +293,18 @@ class PublishWorker:
                     raise
         raise NetworkError()
 
+    def _wait(self, jid: str, seconds: float) -> None:
+        """Sleep that ends at once when the app closes or the person presses Cancel."""
+        end = time.monotonic() + seconds
+        while True:
+            self._check_stop(jid)
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            self.stop_event.wait(min(0.5, left))
+
     def _finish(self, jid: str, yt, video: dict) -> None:
+        self._reached(jid)
         pub = self.pub
         vid = video["id"]
         # first of all remember that it exists: whatever happens next, it is never uploaded again

@@ -275,7 +275,7 @@ export function RecipeManager({ defaults }: { defaults: { caption_preset: string
   return (
     <div className="stack">
       {list.length === 0 ? (
-        <p className="small muted">No recipes yet. Save one here from the defaults above, or from any clip (Clip editor → Polish → “Save as recipe”).</p>
+        <p className="small muted">No recipes yet. Save one here from the defaults above, or from any clip (clip editor → Framing → Editing → “Save as recipe”).</p>
       ) : (
         <div className="stack sm">
           {list.map((r) => (

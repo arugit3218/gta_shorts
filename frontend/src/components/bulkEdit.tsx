@@ -8,6 +8,7 @@ import { LAYOUT_OPTIONS } from "./framing";
 import { HookDesigner, HookPreviewImg } from "./hookDesigner";
 import { Icon } from "./Icon";
 import { DEFAULT_POLISH, END_TEMPLATES, HookStylePicker, PolishControls } from "./polish";
+import { OnYouTubeNote } from "./publish";
 import { Alert, Modal, Spinner, plural, useToast } from "./ui";
 
 type Scope = "selected" | "unrejected" | "approved" | "all";
@@ -480,6 +481,7 @@ export function BulkEditDialog({ project, clips, selected, onClose, onDone }: { 
             <span className="small muted">Nothing yet. Change a setting above.</span>
           )}
         </div>
+        <OnYouTubeNote clips={targets} />
         <label className="check">
           <input type="checkbox" checked={render} onChange={(e) => setRender(e.target.checked)} /> Re-render the clips that already have a video
         </label>

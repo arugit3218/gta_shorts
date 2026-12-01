@@ -46,8 +46,11 @@ class LoginExpired(YouTubeError):
 
 
 class NetworkError(YouTubeError):
-    def __init__(self, message: str = "Couldn't reach YouTube. Check the internet connection.") -> None:
+    """Worth trying again. ``server``: Google answered with its own error (False = it couldn't be reached)."""
+
+    def __init__(self, message: str = "Couldn't reach YouTube. Check the internet connection.", *, server: bool = False) -> None:
         super().__init__(message, "network")
+        self.server = server
 
 
 class SessionGone(Exception):
@@ -87,7 +90,7 @@ def error_from(r: httpx.Response) -> YouTubeError:
         code, text = REASONS[reason]
         return LoginExpired(text) if code == "login" else YouTubeError(text, code)
     if r.status_code in (500, 502, 503, 504):
-        return NetworkError("YouTube had a problem on its side. Try again in a few minutes.")
+        return NetworkError("YouTube had a problem on its side.", server=True)
     return YouTubeError(f"YouTube refused this ({r.status_code}): {message[:200] or reason or 'no reason given'}", "refused")
 
 
@@ -153,7 +156,7 @@ def _token_request(data: dict) -> dict:
     if err in ("invalid_client", "unauthorized_client"):
         raise YouTubeError("Google doesn't recognise the client ID and secret. Check them in Settings → Posting.", "setup")
     if r.status_code >= 500:
-        raise NetworkError("Google had a problem on its side. Try again in a few minutes.")
+        raise NetworkError("Google had a problem on its side.", server=True)
     raise YouTubeError(f"Google refused the sign-in ({err or r.status_code}).", "refused")
 
 
@@ -214,10 +217,10 @@ class YouTube:
             raise YouTubeError("That Google account has no YouTube channel yet. Create one on YouTube first.", "channel")
         return {"id": items[0]["id"], "name": items[0]["snippet"].get("title") or "YouTube channel", "handle": items[0]["snippet"].get("customUrl")}
 
-    def videos(self, ids: list[str]) -> dict[str, dict]:
+    def videos(self, ids: list[str], parts: str = "status") -> dict[str, dict]:
         out: dict[str, dict] = {}
         for i in range(0, len(ids), 50):
-            for v in self._json("GET", f"{API}/videos", params={"part": "status", "id": ",".join(ids[i : i + 50])}).get("items") or []:
+            for v in self._json("GET", f"{API}/videos", params={"part": parts, "id": ",".join(ids[i : i + 50])}).get("items") or []:
                 out[v["id"]] = v
         return out
 

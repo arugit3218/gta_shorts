@@ -5,7 +5,7 @@ import { DEFAULT_POLISH, HOOK_TEMPLATES, HookStylePicker, PolishControls, Recipe
 import { Icon } from "../components/Icon";
 import { Alert, Bar, JobTime, Modal, Spinner, attempt, toneOf, useDialogs, useToast } from "../components/ui";
 import { PostedControl, postedState } from "../components/posting";
-import { JobStatus, PublishButton, isLive, usePostingStatus, usePublishJobs } from "../components/publish";
+import { JobStatus, PublishButton, fmtWhen, isLive, isOnYouTube, usePostingStatus, usePublishJobs, useRejectGuard } from "../components/publish";
 import { ShortcutHelp } from "../components/shortcuts";
 import { fmtTime } from "../format";
 import { clipOrder, useHotkeys, usePoll } from "../hooks";
@@ -162,6 +162,9 @@ function ClipEditorInner({ id }: { id: string }) {
   const zones = useSafeZones();
   const [showZones, setShowZones] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  // post captions typed on the Post tab and not saved yet (kept here so switching tabs doesn't lose them)
+  const [postEdits, setPostEdits] = useState<Record<string, string>>({});
+  const mayReject = useRejectGuard();
   const [params] = useSearchParams();
   const [tab, setTab] = useState<Tab | null>((["trim", "text", "look", "sound", "post", "montage"] as Tab[]).find((t) => t === params.get("tab")) ?? null);
   const [saving, setSaving] = useState(false);
@@ -190,11 +193,24 @@ function ClipEditorInner({ id }: { id: string }) {
   const baseStyle: CaptionStyle | null = presets && draft ? presets[draft.caption_preset] ?? null : null;
   const style: CaptionStyle | null = baseStyle && draft ? { ...baseStyle, ...draft.caption_style } : null;
 
-  const dirty = useMemo(() => {
+  const draftDirty = useMemo(() => {
     if (!clip || !draft) return false;
     const o = draftFrom(clip);
     return JSON.stringify({ ...o, words: null }) !== JSON.stringify({ ...draft, words: null }) || draft.words !== null;
   }, [clip, draft]);
+  const dirty = draftDirty || Object.keys(postEdits).length > 0;
+  const clearPreview = () =>
+    setPreview((old) => {
+      if (old) URL.revokeObjectURL(old);
+      return null;
+    });
+  const cancelRender = () =>
+    attempt(toast, async () => {
+      if (!clip) return;
+      const n = await api.cancelRenders(clip.project_id, id);
+      toast(n ? "Cancelling the render…" : "That render is part of the video's processing: cancel it on the video page.");
+      await clipQ.reload();
+    });
 
   // ---- unsaved changes: block in-app navigation and warn on tab close
   const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
@@ -225,6 +241,7 @@ function ClipEditorInner({ id }: { id: string }) {
     if (!clip) return;
     const before = clip.status;
     const next = clip.status === status ? "candidate" : status;
+    if (next === "rejected" && !(await mayReject([clip]))) return;
     try {
       const c = await api.patchClip(id, { status: next });
       clipQ.setData(c);
@@ -282,10 +299,11 @@ function ClipEditorInner({ id }: { id: string }) {
         ...(styleOverrides ? { caption_style: styleOverrides } : {}),
         music_volume: draft.music_volume,
         ...campaignEdit(draft, draftFrom(clip), !!campaign),
+        ...(Object.keys(postEdits).length ? { post: postEdits } : {}),
       },
       ...(draft.words ? { caption_words: draft.words } : {}),
     };
-  }, [draft, clip, campaign]);
+  }, [draft, clip, campaign, postEdits]);
 
   const save = async (andRender: boolean) => {
     if (!draft) return;
@@ -294,11 +312,14 @@ function ClipEditorInner({ id }: { id: string }) {
       const c = await api.patchClip(id, buildPatch());
       clipQ.setData(c);
       setDraft(draftFrom(c));
+      setPostEdits({});
+      clearPreview(); // a still of the old settings would hide the new video
+      const kept = isOnYouTube(c) && c.render_status === "stale" ? " The video on YouTube keeps the old version." : "";
       if (andRender) {
         await api.renderClip(id);
         clipQ.setData({ ...c, render_status: "queued" });
-        toast("Saved. Re-rendering…");
-      } else toast("Saved");
+        toast(`Saved. Re-rendering…${kept}`);
+      } else toast(`Saved.${kept}`);
       wordsQ.reload();
     } catch (e) {
       toast((e as Error).message, "error");
@@ -386,7 +407,7 @@ function ClipEditorInner({ id }: { id: string }) {
           </button>
           <span className="divider-v" />
           {dirty && <span className="badge warn">Unsaved changes</span>}
-          <button className="btn" disabled={!dirty || saving} onClick={() => setDraft(draftFrom(clip))}>
+          <button className="btn" disabled={!dirty || saving} onClick={() => (setDraft(draftFrom(clip)), setPostEdits({}))}>
             Discard
           </button>
           <button className="btn" disabled={!dirty || saving} onClick={() => save(false)} title="Save (⌘S)">
@@ -418,6 +439,11 @@ function ClipEditorInner({ id }: { id: string }) {
                   <span className="small">{clip.render_status === "queued" ? "Waiting for the current job…" : "Rendering…"}</span>
                   {renderJob && <Bar value={renderJob.progress} />}
                   {renderJob && <JobTime job={renderJob} />}
+                  {renderJob && (
+                    <button className="btn sm" onClick={cancelRender}>
+                      <Icon name="stop" /> Cancel render
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -454,7 +480,25 @@ function ClipEditorInner({ id }: { id: string }) {
             )}
           </div>
           {showZones && <ZoneLegend />}
-          <ClipPickPanel clip={clip} onChanged={(c) => (clipQ.setData(c), setDraft(draftFrom(c)))} />
+          <ClipPickPanel
+            clip={clip}
+            blocked={draft.words ? "Save your caption fixes first" : undefined}
+            onChanged={(c) => {
+              clipQ.setData(c);
+              // other unsaved edits stay; only the edge that was just changed follows the clip
+              setDraft((d) => (d && draftDirty ? { ...d, ...(c.start !== clip.start ? { start: c.start } : {}), ...(c.end !== clip.end ? { end: c.end } : {}) } : draftFrom(c)));
+              wordsQ.reload();
+            }}
+          />
+          {isOnYouTube(clip) && (
+            <Alert kind="warn" title={clip.publish!.state === "scheduled" && clip.publish!.publish_at ? `Scheduled on YouTube for ${fmtWhen(clip.publish!.publish_at)}` : clip.publish!.state === "uploading" ? "Uploading to YouTube" : "Already on YouTube"}>
+              Changes you make here don't change that video: it {clip.publish!.state === "scheduled" ? "still goes public" : "stays"} as it was uploaded. To post a new version, cancel it on the{" "}
+              <button className="link-btn" onClick={() => setTab("post")}>
+                Post tab
+              </button>
+              , press Stop following, then render and post again.
+            </Alert>
+          )}
           {clip.render_status === "stale" && <Alert kind="warn">The video doesn't include your latest edits yet. Re-render to update it.</Alert>}
           {clip.render_status === "failed" && <Alert kind="danger" title="Render failed">{clip.render_error}</Alert>}
           {(clip.analysis.game_view?.cut_off ?? 0) > 0.02 && (
@@ -507,7 +551,7 @@ function ClipEditorInner({ id }: { id: string }) {
               ))}
             </div>
 
-            {activeTab === "montage" && <MontagePanel clip={clip} onClip={(c) => (clipQ.setData(c), setDraft((d) => (d && dirty ? d : draftFrom(c))))} />}
+            {activeTab === "montage" && <MontagePanel clip={clip} onClip={(c) => (clipQ.setData(c), setDraft((d) => (d && draftDirty ? d : draftFrom(c))))} />}
             {activeTab === "trim" && (wordsQ.data ? <TrimPanel clip={clip} words={wordsQ.data} draft={draft} set={set} /> : <Spinner />)}
             {activeTab === "text" && (
               <div className="stack lg">
@@ -564,7 +608,7 @@ function ClipEditorInner({ id }: { id: string }) {
               </div>
             )}
             {activeTab === "sound" && <AudioPanel clip={clip} draft={draft} set={set} campaign={campaign ?? null} onClip={(c) => (clipQ.setData(c), setDraft((d) => (d ? { ...d, music: draftFrom(c).music, music_volume: draftFrom(c).music_volume } : draftFrom(c))))} />}
-            {activeTab === "post" && <CampaignPanel clip={clip} dirty={dirty} campaign={campaign ?? null} onClip={() => clipQ.reload()} />}
+            {activeTab === "post" && <CampaignPanel clip={clip} dirty={draftDirty} edits={postEdits} setEdits={setPostEdits} campaign={campaign ?? null} onClip={() => clipQ.reload()} />}
           </div>
         </div>
       </div>
@@ -1620,11 +1664,25 @@ function AudioPanel({ clip, draft, set, campaign, onClip }: { clip: Clip; draft:
 }
 
 // -------------------------------------------------------------------------------- check & export
-function CampaignPanel({ clip, dirty, campaign, onClip }: { clip: Clip; dirty: boolean; campaign: Campaign | null; onClip: () => void }) {
+function CampaignPanel({
+  clip,
+  dirty,
+  edits,
+  setEdits,
+  campaign,
+  onClip,
+}: {
+  clip: Clip;
+  /** unsaved edits to the video's settings (caption edits are in ``edits``) */
+  dirty: boolean;
+  edits: Record<string, string>;
+  setEdits: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  campaign: Campaign | null;
+  onClip: () => void;
+}) {
   const toast = useToast();
   const comp = usePoll(() => api.compliance(clip.id), [clip.id, clip.version]);
   const [busy, setBusy] = useState(false);
-  const [edits, setEdits] = useState<Record<string, string>>({});
   const c: Compliance | null = comp.data;
   // posted marks: shown at once after a click, then the clip reload catches up
   const [posted, setPosted] = useState<PostedMap | null>(null);
@@ -1641,7 +1699,7 @@ function CampaignPanel({ clip, dirty, campaign, onClip }: { clip: Clip; dirty: b
     await pub.refresh();
     onClip();
   };
-  const blocked = dirty ? "Save your edits first" : clip.status !== "approved" ? "Approve the clip first" : clip.render_status !== "done" || !clip.has_video ? "Render the clip with its latest edits first" : c?.verdict === "fail" ? "Fix the problems listed above first" : undefined;
+  const blocked = dirty ? "Save your edits first" : Object.keys(edits).length ? "Save the caption first" : clip.status !== "approved" ? "Approve the clip first" : clip.render_status !== "done" || !clip.has_video ? "Render the clip with its latest edits first" : c?.verdict === "fail" ? "Fix the problems listed above first" : undefined;
 
   const saveCaption = async (p: string) => {
     try {
@@ -1730,7 +1788,19 @@ function CampaignPanel({ clip, dirty, campaign, onClip }: { clip: Clip; dirty: b
                     <span className="muted">Title:</span> <span className="ellipsis">{post.title}</span> <CopyButton text={post.title} label="Copy title" />
                   </div>
                 )}
-                <textarea className="textarea" rows={5} value={val} onChange={(e) => setEdits((x) => ({ ...x, [p]: e.target.value }))} />
+                <textarea
+                  className="textarea"
+                  rows={5}
+                  aria-label={`${PLATFORM_LABEL[p as Platform] ?? p} caption`}
+                  value={val}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    setEdits((x) => {
+                      const { [p]: _old, ...rest } = x;
+                      return text === post.caption ? rest : { ...rest, [p]: text };
+                    });
+                  }}
+                />
                 {post.warnings.map((w) => (
                   <span key={w} className="small" style={{ color: "var(--warn)" }}>
                     {w}

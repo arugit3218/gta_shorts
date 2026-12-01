@@ -8,9 +8,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import threading
 import time
+from pathlib import Path
 from typing import Callable
 
 from ..cancel import CancelToken
@@ -90,6 +93,9 @@ class Worker:
             )
             if active:
                 return active["id"]
+            clip = db.one("SELECT * FROM clips WHERE id = ?", (clip_id,))
+            if clip:  # remembered, so cancelling can put the clip back as it was
+                payload = (payload or {}) | {"before": {"status": clip["render_status"], "inputs": self._inputs(clip)}}
             db.update("clips", clip_id, {"render_status": "queued"})
         job_id = new_id()
         db.insert("jobs", {"id": job_id, "project_id": project_id, "kind": kind, "payload": payload or {}, "status": "queued", "created_at": time.time()})
@@ -170,8 +176,37 @@ class Worker:
             has_clips = db.one("SELECT COUNT(*) AS n FROM clips WHERE project_id = ?", (job["project_id"],))
             db.update("projects", job["project_id"], {"status": "ready" if has_clips and has_clips["n"] else "cancelled"})
         else:
-            clip_id = job["payload"].get("clip_id")
-            if clip_id:
-                clip = db.one("SELECT render_path FROM clips WHERE id = ?", (clip_id,))
-                if clip:
-                    db.update("clips", clip_id, {"render_status": "done" if clip["render_path"] else "pending"})
+            self._restore_clip(job)
+
+    def _inputs(self, clip: dict) -> str:
+        """A fingerprint of what a render is made from. A different one = the video on disk may no longer match."""
+        project = self.ctx.db.one("SELECT campaign_id, options FROM projects WHERE id = ?", (clip["project_id"],)) or {}
+        camp = self.ctx.db.one("SELECT updated_at FROM campaigns WHERE id = ?", (project.get("campaign_id"),)) or {}
+        made_from = [clip["start"], clip["end"], clip["edit"], clip["title"], clip["hook"], project.get("campaign_id"), camp.get("updated_at"), (project.get("options") or {}).get("stream_layout")]
+        return hashlib.sha1(json.dumps(made_from, sort_keys=True).encode()).hexdigest()  # short: job payloads are polled
+
+    def _restore_clip(self, job: dict) -> None:
+        """A render was cancelled: the clip goes back to where it stood. A video made before the clip's latest
+        changes is never called finished."""
+        db = self.ctx.db
+        clip_id = job["payload"].get("clip_id")
+        clip = db.one("SELECT * FROM clips WHERE id = ?", (clip_id,)) if clip_id else None
+        if clip is None:
+            return
+        other = db.one(
+            "SELECT status FROM jobs WHERE kind = 'render' AND status IN ('queued','running') AND id != ? AND json_extract(payload, '$.clip_id') = ? ORDER BY status = 'running' DESC",
+            (job["id"], clip_id),
+        )
+        if other:  # another render of this clip is still on its way
+            db.update("clips", clip_id, {"render_status": "rendering" if other["status"] == "running" else "queued"})
+            return
+        if clip["render_status"] not in ("queued", "rendering", "pending"):
+            return  # a render that finished meanwhile already settled it
+        before = job["payload"].get("before") or {}
+        if not (clip["render_path"] and Path(clip["render_path"]).exists()):
+            status = "pending"
+        elif before.get("status") in ("done", "failed", "stale") and before.get("inputs") == self._inputs(clip):
+            status = before["status"]
+        else:
+            status = "stale"
+        db.update("clips", clip_id, {"render_status": status})

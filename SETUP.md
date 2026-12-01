@@ -110,7 +110,7 @@ Then choose it in **Settings → Transcription model**.
 2. Run `ollama pull qwen2.5:1.5b` (~1 GB).
 3. Turn on **Settings → Optional local AI**.
 
-**Save internal disk space.** Set **Settings → Working directory** to an external drive, for example `/Volumes/MySSD/ClipStudio`. Keep **Settings → Downloads → Smart** on: links download audio first and then only the video sections your clips need.
+**Save internal disk space.** Set **Settings → Working directory** to an external drive, for example `/Volumes/MySSD/ClipStudio`. Videos added before the change stay where they are; the music library and cached transcripts are copied. Keep **Settings → Downloads → Smart** on: links download audio first and then only the video sections your clips need.
 
 **Background music.** Add tracks you own or have a licence for in **Library** (sorted by mood: energetic, calm, dramatic). Without tracks, clips simply have no music.
 

@@ -39,6 +39,9 @@ class Publisher:
         self.wake = threading.Event()  # tells the worker there is something to do
         self.lock = threading.RLock()  # creating / claiming / moving jobs
         self.cancels: dict[str, threading.Event] = {}  # job being uploaded → "stop"
+        # YouTube couldn't be reached: nothing new starts before this time (not saved: a restart tries at once)
+        self.hold_until = 0.0
+        self.hold_why: str | None = None
         self._tokens: dict[str, tuple[str, float]] = {}
         self._token_lock = threading.Lock()
 
@@ -63,7 +66,18 @@ class Publisher:
 
     def resume(self) -> None:
         self.set_flag("paused", None)
+        self.release_hold()
         self.wake.set()
+
+    def hold(self, seconds: float, why: str) -> None:
+        self.hold_until, self.hold_why = time.time() + seconds, why
+
+    def release_hold(self) -> None:
+        self.hold_until, self.hold_why = 0.0, None
+
+    def held(self) -> dict | None:
+        """The wait before the next try, while YouTube can't be reached."""
+        return {"until": self.hold_until, "why": self.hold_why} if time.time() < self.hold_until else None
 
     # ------------------------------------------------------------------ Google client and channels
     def client(self) -> dict | None:
@@ -337,7 +351,7 @@ class Publisher:
                 project = db.one("SELECT * FROM projects WHERE id = ?", (clip["project_id"],))
                 r = rules.review(self.ctx, clip, project)
                 title, desc = i["title"].strip(), i["description"].strip()
-                bad = r["problems"] + rules.text_problems(title, desc) + self._missing_required(r["brief"], desc)
+                bad = r["problems"] + rules.text_problems(title, desc) + self._missing_required(r["brief"], title, desc)
                 if bad:
                     raise InvalidInput(f"“{clip['title'] or 'Untitled clip'}”: {bad[0]}")
                 if db.one(f"SELECT 1 FROM publish_jobs WHERE clip_id = ? AND platform = ? AND state IN {_in(LIVE_STATES)}", (clip["id"], PLATFORM)):
@@ -360,8 +374,8 @@ class Publisher:
         return [j for j in self.jobs(limit=1000) if j["id"] in ids]
 
     @staticmethod
-    def _missing_required(brief, description: str) -> list[str]:
-        """The caption can be edited while confirming: what the brand requires must still be in it."""
+    def _missing_required(brief, title: str, description: str) -> list[str]:
+        """The text can be edited while confirming: what the brand requires must still be there, and nothing it bans."""
         if brief is None:
             return []
         low = description.lower()
@@ -371,9 +385,10 @@ class Publisher:
         if brief.disclosure.text and brief.disclosure.in_caption and brief.disclosure.text not in description:
             need.append(brief.disclosure.text)
         out = [f"The description is missing what the campaign requires: {', '.join(need)}."] if need else []
-        hits = [k for k in brief.banned_keywords if re.search(r"(?<!\w)" + re.escape(k.strip().lower()) + r"(?!\w)", low)]
+        both = f"{title}\n{description}".lower()
+        hits = [k for k in brief.banned_keywords if k.strip() and re.search(r"(?<!\w)" + re.escape(k.strip().lower()) + r"(?!\w)", both)]
         if hits:
-            out.append(f"The description mentions something the campaign bans: {', '.join(hits[:4])}.")
+            out.append(f"The title or description mentions something the campaign bans: {', '.join(hits[:4])}.")
         return out
 
     # ------------------------------------------------------------------ jobs: changing
@@ -470,16 +485,16 @@ class Publisher:
                 raise InvalidInput("Only a failed upload can be tried again.")
             self._not_expired(j)
             self._check_cap(j["channel_id"], [t], skip=jid)
-            if not j["session_url"]:  # an unfinished upload keeps its file: it must continue with the same bytes
+            # an unfinished upload keeps its file (it must continue with the same bytes) — unless the time changes:
+            # the old one was sent when it began, so it starts again (an unfinished upload makes no video)
+            if not j["session_url"] or t != j["publish_at"]:
                 clip = self.ctx.db.one("SELECT * FROM clips WHERE id = ?", (j["clip_id"],))
                 project = self.ctx.db.one("SELECT * FROM projects WHERE id = ?", (clip["project_id"],))
                 bad = rules.review(self.ctx, clip, project)["problems"]
                 if bad:
                     raise InvalidInput(bad[0])
                 size, mtime = youtube.file_facts(Path(clip["render_path"]))
-                self.update(jid, file_path=clip["render_path"], file_size=size, file_mtime=mtime)
-            elif t != j["publish_at"]:  # the old time was sent when the upload began (an unfinished upload makes no video)
-                self.update(jid, session_url=None)
+                self.update(jid, file_path=clip["render_path"], file_size=size, file_mtime=mtime, session_url=None, final_sent=0)
             try:
                 self.update(jid, state="waiting", publish_at=t, visibility="public" if t else j["visibility"], code=None, error=None, finished_at=None, progress=0)
             except sqlite3.IntegrityError as e:
@@ -503,17 +518,21 @@ class Publisher:
         if self.ctx.db.one("SELECT 1 FROM publish_jobs WHERE video_id = ? AND id != ?", (vid, jid)):
             raise InvalidInput("That link belongs to another clip.")
         with self.yt(j["channel_id"]) as yt:
-            v = yt.videos([vid]).get(vid)
+            v = yt.videos([vid], "status,snippet").get(vid)
         if v is None:
             raise InvalidInput("YouTube has no video with that link on this login.")
+        if (v.get("snippet") or {}).get("channelId") != self.channel(j["channel_id"])["external_id"]:
+            raise InvalidInput(f"That video isn't on {j['channel_name']}. Paste the link of the video from that channel.")
         self.settle(j | {"video_id": vid}, v)
         return self.job(jid)
 
     def dismiss(self, jid: str) -> dict:
-        """Take it off the list. The video (if any) stays on YouTube as it is."""
+        """Take it off the list. The video (if any) stays on YouTube as it is. On a disconnected channel nothing
+        can be checked or changed any more, so a scheduled or unfinished post can be taken off too."""
         with self.lock:
             j = self.job(jid)
-            if j["state"] not in ("failed", "uploaded"):
+            gone = self.channel(j["channel_id"])["status"] == "disconnected"
+            if j["state"] not in ("failed", "uploaded") and not (gone and j["state"] in ("waiting", "scheduled", "check")):
                 raise InvalidInput("Only a failed post, or a video left private on YouTube, can be removed from the list.")
             self.update(jid, state="cancelled", finished_at=time.time())
         return self.job(jid)

@@ -66,8 +66,10 @@ export default function SettingsPage() {
       q.setData(n);
       setS(n);
       toast("Settings saved");
+      return true;
     } catch (e) {
       toast((e as Error).message, "error");
+      return false;
     } finally {
       setSaving(false);
     }
@@ -116,7 +118,7 @@ export default function SettingsPage() {
               <button className="btn danger" onClick={() => blocker.proceed()}>
                 Discard changes
               </button>
-              <button className="btn primary" onClick={async () => (await save(), blocker.proceed())}>
+              <button className="btn primary" onClick={async () => ((await save()) ? blocker.proceed() : blocker.reset())}>
                 Save &amp; leave
               </button>
             </>
@@ -496,7 +498,7 @@ export default function SettingsPage() {
           <div className="field">
             <label>Working directory</label>
             <input className="input mono" value={s.work_dir} placeholder="(default: the data/ folder inside the app)" onChange={(e) => set("work_dir", e.target.value)} />
-            <span className="hint">Where downloads, uploads, transcripts and rendered clips go. Point this at an external SSD (e.g. /Volumes/MySSD/ClipStudio) to save internal disk space. Existing projects stay where they are.</span>
+            <span className="hint">Where downloads, uploads, transcripts and rendered clips go. Point this at an external SSD (e.g. /Volumes/MySSD/ClipStudio) to save internal disk space. Videos you already added stay where they are, so keep that drive connected; your music library and cached transcripts are copied to the new folder.</span>
           </div>
           <div className="grid cols-2">
             <div className="field">

@@ -152,13 +152,18 @@ async def upload_song(project_id: str, request: Request, filename: str = Query(.
         raise InvalidInput(f"Unsupported audio type. Supported: {', '.join(sorted(AUDIO_EXTS))}")
     ensure_space(c.paths.work, 100 * MB, int(c.settings.get().min_free_gb * GB), "the song")
     d = c.paths.project_dir(project_id)
-    for old in d.glob("song.*"):
-        old.unlink(missing_ok=True)
-    dest = d / f"song{Path(name).suffix.lower()}"
-    await save_raw_upload(request, dest, max_bytes=100 * MB)
-    if audio_duration(dest) <= 3:
-        dest.unlink(missing_ok=True)
-        raise InvalidInput("Couldn't read that song (or it's shorter than 3 seconds)")
+    ext = Path(name).suffix.lower()
+    incoming = d / f"incoming-song{ext}"  # the current song stays until the new one has been read successfully
+    try:
+        await save_raw_upload(request, incoming, max_bytes=100 * MB)
+        if audio_duration(incoming) <= 3:
+            raise InvalidInput("Couldn't read that song (or it's shorter than 3 seconds)")
+        for old in d.glob("song.*"):
+            old.unlink(missing_ok=True)
+        dest = d / f"song{ext}"
+        incoming.replace(dest)
+    finally:
+        incoming.unlink(missing_ok=True)
     o = msvc.options(p)
     o["song"] = (o.get("song") or {}) | {"kind": "upload", "path": str(dest), "name": Path(filename).stem[:120]}
     c.db.update("projects", project_id, {"options": (p.get("options") or {}) | {"montage": o}})

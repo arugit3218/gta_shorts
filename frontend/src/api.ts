@@ -206,7 +206,7 @@ export const api = {
     if (q.campaign_id) p.set("campaign_id", q.campaign_id);
     if (q.clip_id) p.set("clip_id", q.clip_id);
     if (q.active) p.set("active", "true");
-    return req<{ jobs: PublishJob[]; paused: string | null }>("GET", `/posting/jobs?${p}`);
+    return req<{ jobs: PublishJob[]; paused: string | null; retry_at: number | null; retry_why: string | null }>("GET", `/posting/jobs?${p}`);
   },
   cancelPost: (id: string) => req<PublishJob>("POST", `/posting/jobs/${id}/cancel`),
   retryPost: (id: string, publish_at: number | null) => req<PublishJob>("POST", `/posting/jobs/${id}/retry`, { publish_at }),
@@ -252,13 +252,28 @@ export const api = {
   deleteMusic: (mood: string, name: string) => req<LibraryInfo>("DELETE", `/library/music/${mood}/${encodeURIComponent(name)}`),
   addSfx: (kind: string, file: File) => uploadRaw<LibraryInfo>(`/library/sfx/${kind}?filename=${encodeURIComponent(file.name)}`, file),
   deleteSfx: (kind: string, name: string) => req<LibraryInfo>("DELETE", `/library/sfx/${kind}/${encodeURIComponent(name)}`),
-  jobs: (params: { project_id?: string; active?: boolean } = {}) => {
+  jobs: (params: { project_id?: string; active?: boolean; limit?: number } = {}) => {
     const q = new URLSearchParams();
+    if (params.limit) q.set("limit", String(params.limit));
     if (params.project_id) q.set("project_id", params.project_id);
     if (params.active) q.set("active", "true");
     return req<Job[]>("GET", `/jobs?${q}`);
   },
   cancelJob: (id: string) => req<{ cancelling: boolean }>("POST", `/jobs/${id}/cancel`),
+  /** Cancel a project's waiting and running renders (or one clip's). Returns how many were cancelled. */
+  cancelRenders: async (project_id: string, clip_id?: string) => {
+    const done = new Set<string>();
+    for (let round = 0; round < 10; round++) {
+      // newest first, so waiting ones go before the running one and nothing new starts in between
+      const mine = (await api.jobs({ project_id, active: true, limit: 200 })).filter((j) => j.kind === "render" && (!clip_id || j.payload.clip_id === clip_id) && !done.has(j.id));
+      if (!mine.length) break;
+      for (const j of mine) {
+        done.add(j.id);
+        await api.cancelJob(j.id).catch(() => undefined); // it may have just finished
+      }
+    }
+    return done.size;
+  },
   // recipes (saved looks)
   recipes: () => req<Recipe[]>("GET", "/recipes"),
   createRecipe: (body: Omit<Recipe, "id" | "created_at" | "updated_at">) => req<Recipe>("POST", "/recipes", body),

@@ -5,12 +5,12 @@ import { CampaignSelect, CopyButton } from "../components/campaign";
 import { FramingDialog } from "../components/framing";
 import { RecipeSelect, describeRecipe } from "../components/polish";
 import { PostedBadge, postedState } from "../components/posting";
-import { PublishBadge } from "../components/publish";
+import { OnYouTubeNote, PublishBadge, useRejectGuard } from "../components/publish";
 import { Icon } from "../components/Icon";
 import { Alert, Bar, Empty, JobTime, Modal, Spinner, StageList, StatusBadge, attempt, plural, toneOf, useDialogs, useToast } from "../components/ui";
 import { ShortcutHelp } from "../components/shortcuts";
 import { NeedsYouList, PickBanner, PickChips, SkippedDrawer, waitingForClaude } from "../components/picking";
-import { fmtDuration, fmtTime } from "../format";
+import { fmtDuration, fmtTime, parseTime } from "../format";
 import { clipOrder, useHotkeys, usePoll } from "../hooks";
 import type { Clip, Project, Recipe } from "../types";
 import { HandClipper } from "../components/handClipper";
@@ -35,6 +35,7 @@ export default function ProjectView() {
   const nav = useNavigate();
   const toast = useToast();
   const { confirm } = useDialogs();
+  const mayReject = useRejectGuard();
   const [busyPoll, setBusyPoll] = useState(true);
   const proj = usePoll(() => api.project(id), [id], busyPoll ? 1500 : 6000);
   const p = proj.data;
@@ -90,6 +91,7 @@ export default function ProjectView() {
   const setStatus = async (c: Clip, status: Clip["status"]) => {
     const before = c.status;
     const next = c.status === status ? "candidate" : status;
+    if (next === "rejected" && !(await mayReject([c]))) return;
     try {
       updateClip(await api.patchClip(c.id, { status: next }));
       toast(next === "approved" ? `Approved #${c.rank}` : next === "rejected" ? `Rejected #${c.rank}` : `#${c.rank} back to not reviewed`, "info", {
@@ -102,6 +104,7 @@ export default function ProjectView() {
 
   const bulk = async (ids: string[], action: "approve" | "reject" | "unreview" | "render") => {
     if (!ids.length) return;
+    if (action === "reject" && !(await mayReject(all.filter((c) => ids.includes(c.id))))) return;
     setBusy(true);
     try {
       const r = await api.clipActions(id, ids, action);
@@ -113,6 +116,17 @@ export default function ProjectView() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const inRender = all.filter((c) => c.render_status === "queued" || c.render_status === "rendering").length;
+  const cancelRenders = async () => {
+    if (inRender > 1 && !(await confirm({ title: `Cancel ${inRender} renders?`, body: "Videos already finished are kept. You can render the others again any time.", confirm: "Cancel renders", cancel: "Keep going" }))) return;
+    await attempt(toast, async () => {
+      const n = await api.cancelRenders(id);
+      toast(n ? `Cancelled ${plural(n, "render")}` : "Nothing left to cancel");
+      await clips.reload();
+      proj.reload();
+    });
   };
 
   const toggle = (cid: string) =>
@@ -394,6 +408,11 @@ export default function ProjectView() {
                   <Icon name="play" /> Render approved ({approvedNotRendered.length})
                 </button>
               )}
+              {inRender > 0 && !active && (
+                <button className="btn sm" onClick={cancelRenders}>
+                  <Icon name="stop" /> Cancel renders ({inRender})
+                </button>
+              )}
               {approvedRendered.length > 0 && (
                 <a className="btn sm" href={media.clipsZip(p.id)} title="All rendered approved clips in one .zip">
                   <Icon name="download" /> Download approved ({approvedRendered.length})
@@ -550,9 +569,9 @@ export default function ProjectView() {
 
       {confirmDelete && <DeleteDialog project={p} postedClips={all.filter((c) => Object.keys(c.posted ?? {}).length > 0).length} onClose={() => setConfirmDelete(false)} onDeleted={() => nav(p.campaign_id ? `/campaigns/${p.campaign_id}` : "/projects")} />}
       {addClip && <AddClipDialog project={p} onClose={() => setAddClip(false)} onDone={() => (clips.reload(), proj.reload())} />}
-      {framing && <FramingDialog project={p} selected={framing === "selected" ? sel.map((c) => c.id) : []} onClose={() => setFraming(false)} onDone={() => (clips.reload(), proj.reload())} />}
+      {framing && <FramingDialog project={p} clips={all} selected={framing === "selected" ? sel.map((c) => c.id) : []} onClose={() => setFraming(false)} onDone={() => (clips.reload(), proj.reload())} />}
       {editMany && <BulkEditDialog project={p} clips={all} selected={editMany === "selected" ? sel.map((c) => c.id) : []} onClose={() => setEditMany(false)} onDone={() => (clips.reload(), proj.reload())} />}
-      {recipe && <RecipeDialog project={p} selected={recipe === "selected" ? sel.map((c) => c.id) : []} onClose={() => setRecipe(false)} onDone={() => (clips.reload(), proj.reload())} />}
+      {recipe && <RecipeDialog project={p} clips={all} selected={recipe === "selected" ? sel.map((c) => c.id) : []} onClose={() => setRecipe(false)} onDone={() => (clips.reload(), proj.reload())} />}
       {aiPicks && <AiPicksDialog project={p} clips={all} onClose={() => setAiPicks(false)} onDone={() => (clips.reload(), proj.reload())} />}
       {reprocessing && <ReprocessDialog project={p} clips={all} onClose={() => setReprocessing(false)} onStart={(keep) => (setReprocessing(false), startNow(keep))} />}
       {help && <ShortcutHelp items={PROJECT_KEYS} onClose={() => setHelp(false)} />}
@@ -996,12 +1015,8 @@ function AddClipDialog({ project, onClose, onDone }: { project: Project; onClose
   const [end, setEnd] = useState("30");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
-  const parse = (v: string) => {
-    const m = v.trim().match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
-    return m ? (m[1] ? +m[1] * 60 : 0) + +m[2] : NaN;
-  };
-  const s = parse(start);
-  const e = parse(end);
+  const s = parseTime(start);
+  const e = parseTime(end);
   const valid = !isNaN(s) && !isNaN(e) && e - s >= 3 && e - s <= 180 && e <= (project.duration ?? Infinity) + 0.1;
   return (
     <Modal
@@ -1033,7 +1048,7 @@ function AddClipDialog({ project, onClose, onDone }: { project: Project; onClose
         </>
       }
     >
-      <p className="small muted">Times as seconds or m:ss. The edges snap to word boundaries; the clip is scored and explained like any other, and gets the campaign template.</p>
+      <p className="small muted">Times as seconds, m:ss or h:mm:ss. The edges snap to word boundaries; the clip is scored and explained like any other, and gets the campaign template.</p>
       <div className="grid cols-2">
         <div className="field">
           <label>Start</label>
@@ -1048,7 +1063,11 @@ function AddClipDialog({ project, onClose, onDone }: { project: Project; onClose
         <label>Title (optional)</label>
         <input className="input" value={title} maxLength={200} onChange={(ev) => setTitle(ev.target.value)} />
       </div>
-      {!valid && <span className="small" style={{ color: "var(--warn)" }}>Clips must be 3 s to 3 min and inside the video ({fmtDuration(project.duration)}).</span>}
+      {!valid && (
+        <span className="small" style={{ color: "var(--warn)" }}>
+          {isNaN(s) || isNaN(e) ? "Write times as seconds, m:ss or h:mm:ss (for example 1:02:30)." : `Clips must be 3 s to 3 min and inside the video (${fmtDuration(project.duration)}).`}
+        </span>
+      )}
     </Modal>
   );
 }
@@ -1123,7 +1142,7 @@ function AiPicksDialog({ project, clips, onClose, onDone }: { project: Project; 
   );
 }
 
-function RecipeDialog({ project, selected = [], onClose, onDone }: { project: Project; selected?: string[]; onClose: () => void; onDone: () => void }) {
+function RecipeDialog({ project, clips, selected = [], onClose, onDone }: { project: Project; clips: Clip[]; selected?: string[]; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [id, setId] = useState("");
   const [picked, setPicked] = useState<Recipe | null>(null);
@@ -1174,6 +1193,7 @@ function RecipeDialog({ project, selected = [], onClose, onDone }: { project: Pr
             </button>
           ))}
         </div>
+        <OnYouTubeNote clips={clips.filter((x) => (scope === "selected" ? selected.includes(x.id) : scope === "approved" ? x.status === "approved" : scope === "unrejected" ? x.status !== "rejected" : true))} />
         <label className="check">
           <input type="checkbox" checked={render} onChange={(e) => setRender(e.target.checked)} /> Re-render them now
         </label>

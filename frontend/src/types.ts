@@ -672,6 +672,8 @@ export interface LogoSpec {
   zone: LogoZone;
   /** visible part of a video logo, set by the server */
   crop?: number[] | null;
+  /** green-screen colour found in a video logo (set by the server) */
+  key_color?: string | null;
   x: number;
   y: number;
   width: number;

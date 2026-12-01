@@ -24,7 +24,7 @@ from ..storage import GB, MB, dir_size, ensure_space, estimate_processing, free_
 from ..config import DURATION_RANGES
 from .clips import merge_edit
 from .deps import ctx, get_project, worker
-from .schemas import AiPicks, BulkClipEdit, BulkUrls, ClipActions, ClipPreview, CreateUrlProject, ImportPath, InspectUrl, ManualClip, ProjectPatch, StartProcess
+from .schemas import AiPicks, BulkClipEdit, BulkUrls, ClipActions, ClipPreview, CreateUrlProject, ImportPath, InspectUrl, ManualClip, ProjectPatch, StartProcess, StreamLayout
 from .sources import VIDEO_EXTS, safe_filename, validate_local_video
 
 router = APIRouter(prefix="/api", tags=["projects"])
@@ -97,7 +97,7 @@ def _public(c: AppContext, p: dict, refs: dict[str, list[dict]] | None = None) -
 
 
 def _has_sections(c: AppContext, p: dict) -> bool:
-    idx = c.paths.work / "projects" / p["id"] / "sections.json"
+    idx = c.paths.find_project_dir(p["id"]) / "sections.json"
     return idx.exists() and idx.stat().st_size > 2
 
 
@@ -137,9 +137,10 @@ def _create(c: AppContext, **values) -> dict:
 
 
 @router.get("/projects")
-def list_projects(c: AppContext = Depends(ctx), limit: int = Query(100, le=500), stage: str | None = Query(None, pattern="^(active|not_started|footage)$")):
+def list_projects(c: AppContext = Depends(ctx), limit: int | None = Query(None, ge=1), stage: str | None = Query(None, pattern="^(active|not_started|footage)$")):
     refs = montage_refs(c)
-    out = [_public(c, p, refs) for p in c.db.query("SELECT * FROM projects ORDER BY created_at DESC LIMIT ?", (limit,))]
+    rows = c.db.query("SELECT * FROM projects ORDER BY created_at DESC LIMIT ?", (limit or -1,))  # every video unless asked for fewer
+    out = [_public(c, p, refs) for p in rows]
     return [p for p in out if p["stage"] == stage] if stage else out
 
 
@@ -244,15 +245,18 @@ def patch_project(project_id: str, body: ProjectPatch, c: AppContext = Depends(c
         upd["campaign_id"] = _check_campaign(c, body.campaign_id) if body.campaign_id else None
     if body.stream_layout is not None or body.clear_stream_layout:
         opts = dict(p["options"] or {})
-        if body.clear_stream_layout:
-            opts.pop("stream_layout", None)
-        else:
-            opts["stream_layout"] = body.stream_layout.model_dump()
-        upd["options"] = opts
-        # clips framed by Auto/Stream will look different now
-        for cl in c.db.query("SELECT id, edit FROM clips WHERE project_id = ? AND render_status IN ('done','failed')", (project_id,)):
-            if (cl["edit"] or {}).get("layout", "auto") in ("auto", "stream", "game43"):
-                c.db.update("clips", cl["id"], {"render_status": "stale"})
+        before = StreamLayout(**opts["stream_layout"]).model_dump() if opts.get("stream_layout") else None
+        after = None if body.clear_stream_layout else body.stream_layout.model_dump()
+        if after != before:  # saving the same webcam box changes nothing
+            if after is None:
+                opts.pop("stream_layout", None)
+            else:
+                opts["stream_layout"] = after
+            upd["options"] = opts
+            # clips framed by Auto/Stream will look different now
+            for cl in c.db.query("SELECT id, edit FROM clips WHERE project_id = ? AND render_status IN ('done','failed')", (project_id,)):
+                if (cl["edit"] or {}).get("layout", "auto") in ("auto", "stream", "game43"):
+                    c.db.update("clips", cl["id"], {"render_status": "stale"})
     if upd:
         c.db.update("projects", project_id, upd)
         if "campaign_id" in upd and upd["campaign_id"] != p.get("campaign_id"):
@@ -357,6 +361,8 @@ def delete_source(project_id: str, c: AppContext = Depends(ctx)):
     p = get_project(c, project_id)
     if not p["source_owned"]:
         raise InvalidInput("This source is your own file; ClipStudio never deletes it.")
+    if c.db.one("SELECT 1 FROM jobs WHERE project_id = ? AND status IN ('queued','running')", (project_id,)):
+        raise InvalidInput("This video is being processed. Wait for it to finish (or cancel it) before deleting its source.")
     freed = _drop_owned_files(c, p)
     sections = c.paths.project_dir(project_id) / "sections"
     if sections.exists():
@@ -386,10 +392,19 @@ def delete_project(project_id: str, delete_exports: bool = False, delete_source:
     n = c.db.one("SELECT COUNT(*) AS n FROM publish_jobs j JOIN clips cl ON cl.id = j.clip_id WHERE cl.project_id = ? AND j.state IN ('waiting','uploading','check','scheduled')", (project_id,))["n"]
     if n:  # they would still go public, with nothing left here to cancel them
         raise InvalidInput(f"{n} of its clips {'is' if n == 1 else 'are'} being posted or scheduled on YouTube. Cancel {'it' if n == 1 else 'them'} first (each clip's Post tab).")
-    for j in c.db.query("SELECT id FROM jobs WHERE project_id = ? AND status IN ('queued','running')", (project_id,)):
+    # waiting jobs first, so none of them starts while the running one is stopping
+    for j in c.db.query("SELECT id FROM jobs WHERE project_id = ? AND status IN ('queued','running') ORDER BY status = 'running'", (project_id,)):
         w.cancel(j["id"])
-    if w.current_job_id() and c.db.one("SELECT 1 FROM jobs WHERE id = ? AND project_id = ?", (w.current_job_id(), project_id)):
-        raise InvalidInput("Project is still processing; cancel it and try again in a moment.")
+
+    def running_here() -> bool:
+        cur = w.current_job_id()
+        return bool(cur and c.db.one("SELECT 1 FROM jobs WHERE id = ? AND project_id = ?", (cur, project_id)))
+
+    deadline = time.time() + 15
+    while running_here() and time.time() < deadline:  # cancelling takes a moment
+        time.sleep(0.1)
+    if running_here():
+        raise InvalidInput("This video is still stopping. Try again in a moment.")
     footage_freed, footage_deleted = 0, 0
     if delete_footage and p["source_type"] == "montage":
         # source videos that were never processed and that no other montage uses

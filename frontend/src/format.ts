@@ -45,3 +45,10 @@ export function fmtCount(n: number | null | undefined): string {
   if (n < 1e6) return `${(n / 1000).toFixed(n < 10000 ? 1 : 0).replace(/\.0$/, "")}K`;
   return `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0).replace(/\.0$/, "")}M`;
 }
+
+/** "88.5", "1:28.5" or "1:02:30" → seconds (NaN when it isn't a time) */
+export function parseTime(v: string): number {
+  const parts = v.trim().split(":");
+  const ok = parts.length <= 3 && parts.every((x, i) => (i === parts.length - 1 ? /^\d+(\.\d+)?$/ : /^\d+$/).test(x));
+  return ok ? parts.reduce((total, x) => total * 60 + Number(x), 0) : NaN;
+}

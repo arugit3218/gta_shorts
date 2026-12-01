@@ -158,7 +158,7 @@ export function PickChips({ clip: c }: { clip: Clip }) {
 }
 
 /** Editor: why this moment, the needs-you note, and the start/end options from the boundary stage. */
-export function ClipPickPanel({ clip, onChanged }: { clip: Clip; onChanged: (c: Clip) => void }) {
+export function ClipPickPanel({ clip, onChanged, blocked }: { clip: Clip; onChanged: (c: Clip) => void; /** why the cut can't be changed right now */ blocked?: string }) {
   const toast = useToast();
   const q = usePoll(() => (clip.candidate_id ? api.candidates(clip.project_id) : Promise.resolve(null)), [clip.project_id, clip.candidate_id]);
   const cand = useMemo(() => q.data?.candidates.find((x) => x.id === clip.candidate_id), [q.data, clip.candidate_id]);
@@ -175,15 +175,15 @@ export function ClipPickPanel({ clip, onChanged }: { clip: Clip; onChanged: (c: 
       <PickChips clip={clip} />
       {cand && (cand.start_opts.length > 1 || cand.end_opts.length > 1) && (
         <div className="stack sm">
-          <span className="tiny muted">Cut options for this moment ({cand.id}):</span>
+          <span className="tiny muted">Cut options for this moment ({cand.id}):{blocked ? ` ${blocked}.` : ""}</span>
           <div className="row wrap" style={{ gap: 4 }}>
             {cand.start_opts.filter((o) => !o.cold_open).map((o) => (
-              <button key={o.id} className={`btn sm ${Math.abs(o.t - clip.start) < 0.05 ? "primary" : ""}`} onClick={() => set("start", o.t)} title={`Start at ${o.label}`}>
+              <button key={o.id} className={`btn sm ${Math.abs(o.t - clip.start) < 0.05 ? "primary" : ""}`} disabled={!!blocked} onClick={() => set("start", o.t)} title={`Start at ${o.label}`}>
                 start {o.id} · {fmtTime(o.t)}
               </button>
             ))}
             {cand.end_opts.map((o) => (
-              <button key={o.id} className={`btn sm ${Math.abs(o.t - clip.end) < 0.05 ? "primary" : ""}`} onClick={() => set("end", o.t)} title={`End at ${o.label}`}>
+              <button key={o.id} className={`btn sm ${Math.abs(o.t - clip.end) < 0.05 ? "primary" : ""}`} disabled={!!blocked} onClick={() => set("end", o.t)} title={`End at ${o.label}`}>
                 end {o.id} · {fmtTime(o.t)}
               </button>
             ))}

@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { api, media } from "../api";
 import { HelpTip } from "../components/help";
 import { Icon, type IconName } from "../components/Icon";
-import { Alert, Spinner, useToast } from "../components/ui";
+import { Alert, Spinner, useDialogs, useToast } from "../components/ui";
 import type { CampaignType, LogoTemplate } from "../types";
 import { byHand } from "../types";
 
@@ -20,6 +20,7 @@ export const TYPE_CARDS: { key: CampaignType; label: string; icon: IconName; des
 export default function NewCampaign() {
   const nav = useNavigate();
   const toast = useToast();
+  const { confirm } = useDialogs();
   const [type, setType] = useState<CampaignType>("clipping");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -37,7 +38,7 @@ export default function NewCampaign() {
   }, []);
   const template = type === "logo" ? templates.find((t) => t.id === picked) : undefined;
   const remove = async (t: LogoTemplate) => {
-    if (!window.confirm(`Delete the template “${t.name}”? Campaigns made from it keep their settings.`)) return;
+    if (!(await confirm({ title: `Delete the template “${t.name}”?`, body: "Campaigns made from it keep their settings.", confirm: "Delete template", danger: true }))) return;
     try {
       await api.deleteLogoTemplate(t.id);
       setTemplates((list) => list.filter((x) => x.id !== t.id));

@@ -2,6 +2,7 @@
  * style the hook. The app adds the captions, the hook and the campaign logo — nothing picks for you. */
 import { useEffect, useRef, useState } from "react";
 import { api, media, type NewClip } from "../api";
+import { parseTime } from "../format";
 import { useHotkeys, usePoll } from "../hooks";
 import type { Clip, EraseBox, HookDesign, Project } from "../types";
 import { HookDesigner } from "./hookDesigner";
@@ -11,12 +12,6 @@ import { Alert, Spinner, useToast } from "./ui";
 
 const MIN_LEN = 3;
 const MAX_LEN = 180;
-
-/** "1:28.5" or "88.5" → seconds */
-const parse = (v: string) => {
-  const m = v.trim().match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
-  return m ? (m[1] ? +m[1] * 60 : 0) + +m[2] : NaN;
-};
 
 export function HandClipper({ project: p, clips, onAdded, onReprocess }: { project: Project; clips: Clip[]; onAdded: () => void; onReprocess: () => void }) {
   const toast = useToast();
@@ -38,8 +33,8 @@ export function HandClipper({ project: p, clips, onAdded, onReprocess }: { proje
   useEffect(() => setPreview(null), [start, end, hook, boxes, design]);
 
   const duration = p.duration ?? 0;
-  const s = parse(start);
-  const e = parse(end);
+  const s = parseTime(start);
+  const e = parseTime(end);
   const length = e - s;
   const valid = !isNaN(length) && length >= MIN_LEN && length <= MAX_LEN && e <= duration + 0.1;
   const limits = camp?.brief;

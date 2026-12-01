@@ -248,9 +248,17 @@ def _save(c: AppContext, row: dict, brief: Brief, *, name: str | None = None, st
     return _public(c, get_campaign(c, row["id"]), detail=True)
 
 
+# What changes how an already-rendered clip looks or sounds. Style, intensity, framing and caption look are not
+# here: they're copied onto a video's clips when it is added, so changing them only affects videos added later.
 VISUAL_KEYS = {"logo", "captions", "disclosure", "hook_overlay", "end_text", "caption_position", "sound_rule", "sounds", "allow_music", "allow_sfx", "output_height",
-               # how the videos are made: framing, caption look, style/intensity, and who picks the clips (by hand adds the logo/hook only)
-               "layout", "caption_preset", "style", "intensity", "clip_choice", "type"}
+               "clip_choice", "type"}  # who picks the clips: by hand adds the logo and hook only
+
+
+def _changes_videos(old: Brief, new: Brief) -> bool:
+    a, b = old.model_dump(), new.model_dump()
+    for d in (a, b):  # a sound that is only a name (added inside the app) isn't in the video
+        d["sounds"] = [s for s in d["sounds"] if s.get("file")]
+    return any(a.get(k) != b.get(k) for k in VISUAL_KEYS)
 
 
 @router.get("/campaign-presets")
@@ -391,8 +399,7 @@ def patch_campaign(cid: str, body: PatchCampaign, c: AppContext = Depends(ctx)):
             Path(s.file).unlink(missing_ok=True)
     if body.status:
         c.db.update("campaigns", cid, {"status": body.status})
-    changed = {k for k in VISUAL_KEYS if old.model_dump().get(k) != brief.model_dump().get(k)}
-    return _save(c, row, brief, name=brief.name, stale=bool(changed))
+    return _save(c, row, brief, name=brief.name, stale=_changes_videos(old, brief))
 
 
 @router.post("/campaigns/{cid}/apply-text")
@@ -402,8 +409,9 @@ def apply_text(cid: str, body: ParseText, c: AppContext = Depends(ctx)):
     patch, found = parse_brief(body.text)
     patch.pop("type", None)  # the campaign keeps the type it was created with
     patch["brief_sources"] = patch.get("_sources", {})
-    brief = apply_site_rules(_apply_parsed(Brief.model_validate(row["brief"]), patch))
-    return _save(c, row, brief, name=brief.name, stale=True) | {"found": found}
+    old = Brief.model_validate(row["brief"])
+    brief = apply_site_rules(_apply_parsed(old, patch))
+    return _save(c, row, brief, name=brief.name, stale=_changes_videos(old, brief)) | {"found": found}
 
 
 @router.delete("/campaigns/{cid}")
@@ -411,7 +419,8 @@ def delete_campaign(cid: str, c: AppContext = Depends(ctx)):
     get_campaign(c, cid)
     c.db.execute("UPDATE projects SET campaign_id = NULL WHERE campaign_id = ?", (cid,))
     c.db.execute("DELETE FROM campaigns WHERE id = ?", (cid,))
-    shutil.rmtree(c.paths.campaigns / cid, ignore_errors=True)
+    for root in c.paths.work_roots():  # its files may be in an earlier working folder
+        shutil.rmtree(root / "campaigns" / cid, ignore_errors=True)
     return {"deleted": True}
 
 
@@ -427,23 +436,23 @@ async def upload_logo(cid: str, request: Request, filename: str = Query(..., max
     limit = (500 if video else 50) * MB
     ensure_space(c.paths.campaigns, limit, int(c.settings.get().min_free_gb * GB), "the logo")
     d = c.paths.campaigns / cid
-    for old in d.glob("logo.*"):
-        old.unlink(missing_ok=True)
-    preview = d / "logo_preview.png"
-    preview.unlink(missing_ok=True)
-    (d / "logo_preview_crop.png").unlink(missing_ok=True)
-    dest = d / f"logo{ext}"
-    await save_raw_upload(request, dest, max_bytes=limit)
+    incoming = d / ".incoming"  # the current logo stays until the new one has been read successfully
+    shutil.rmtree(incoming, ignore_errors=True)
+    dest = incoming / f"logo{ext}"
     transparent, key, crop = True, None, None
     try:
+        await save_raw_upload(request, dest, max_bytes=limit)
         info = inspect_logo(dest)
         if video:
-            info.width, info.height, transparent, key, crop = video_preview(dest, preview)
+            info.width, info.height, transparent, key, crop = video_preview(dest, incoming / "logo_preview.png")
             info.animated = True
-    except Exception:
-        dest.unlink(missing_ok=True)
-        preview.unlink(missing_ok=True)
-        raise
+        for old in [*d.glob("logo.*"), d / "logo_preview.png", d / "logo_preview_crop.png"]:
+            old.unlink(missing_ok=True)
+        for f in list(incoming.iterdir()):
+            f.replace(d / f.name)
+        dest = d / dest.name
+    finally:
+        shutil.rmtree(incoming, ignore_errors=True)
     brief = Brief.model_validate(row["brief"])
     logo = brief.logo.model_dump() | {"file": str(dest), "file_name": Path(filename).name[:200], "animated": info.animated, "image_w": crop[2] if crop else info.width, "image_h": crop[3] if crop else info.height, "key_color": key, "crop": crop}
     full_frame = abs(info.width / info.height - 9 / 16) < 0.02

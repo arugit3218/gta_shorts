@@ -177,7 +177,8 @@ def publish(body: PublishBody, p: Publisher = Depends(publisher)):
 
 @router.get("/jobs")
 def jobs(campaign_id: str | None = Query(None, max_length=40), clip_id: str | None = Query(None, max_length=40), active: bool = False, p: Publisher = Depends(publisher)):
-    return {"jobs": p.jobs(campaign_id=campaign_id, clip_id=clip_id, active=active), "paused": p.paused}
+    held = p.held() or {}
+    return {"jobs": p.jobs(campaign_id=campaign_id, clip_id=clip_id, active=active), "paused": p.paused, "retry_at": held.get("until"), "retry_why": held.get("why")}
 
 
 @router.post("/jobs/{jid}/cancel")

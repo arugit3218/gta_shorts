@@ -10,6 +10,7 @@ import { Spinner, attempt, plural, useToast } from "./ui";
 
 export const PLATFORM_SHORT: Record<Platform, string> = { reels: "Instagram", shorts: "YouTube" };
 const ALL: Platform[] = ["reels", "shorts"];
+const MAX_BATCH = 50; // the most clips one confirm can post
 
 /** How far a clip is through posting: posted on every platform its campaign needs = done. */
 export function postedState(posted: PostedMap | undefined, platforms: Platform[] | undefined) {
@@ -167,7 +168,8 @@ export function PostQueue({ camp, onRefresh, goPosting }: { camp: Campaign; onRe
   const pickable = (r: ReadyClip) => canSelect && r.has_video && r.render_status === "done" && r.verdict !== "fail" && !(local[r.id] ?? r.posted).shorts && !isLive(pub.byClip.get(r.id));
   const picks = todo.filter((r) => sel.has(r.id) && pickable(r)).map((r) => r.id); // a clip that moved on drops out by itself
   const pickAll = todo.filter(pickable);
-  const tooMany = picks.length > 50;
+  const first = pickAll.slice(0, MAX_BATCH); // what "select all" ticks
+  const tooMany = picks.length > MAX_BATCH;
   const afterPosting = async () => {
     setSel(new Set());
     await Promise.all([pub.refresh(), onRefresh()]);
@@ -219,22 +221,23 @@ export function PostQueue({ camp, onRefresh, goPosting }: { camp: Campaign; onRe
         </div>
       </div>
       <div className="card-body tight">
-        <PublishBar jobs={pub.jobs} paused={pub.jobs.some((j) => j.state === "waiting") ? pub.paused : null} onChange={pub.refresh} />
+        <PublishBar jobs={pub.jobs} paused={pub.jobs.some((j) => j.state === "waiting") ? pub.paused : null} retryAt={pub.retryAt} retryWhy={pub.retryWhy} onChange={pub.refresh} />
         {view === "todo" && canSelect && pickAll.length > 0 && (
           <div className={`pub-select ${picks.length ? "on" : ""}`}>
             <label className="check small">
               <input
                 type="checkbox"
-                checked={picks.length > 0 && picks.length === pickAll.length}
+                checked={picks.length > 0 && picks.length >= first.length}
                 ref={(el) => {
-                  if (el) el.indeterminate = picks.length > 0 && picks.length < pickAll.length;
+                  if (el) el.indeterminate = picks.length > 0 && picks.length < first.length;
                 }}
-                onChange={(e) => setSel(new Set(e.target.checked ? pickAll.map((r) => r.id) : []))}
+                onChange={(e) => setSel(new Set(e.target.checked ? first.map((r) => r.id) : []))}
               />
-              <span>{picks.length ? `${plural(picks.length, "clip")} selected` : `Select all ${pickAll.length} ready for YouTube`}</span>
+              <span>{picks.length ? `${plural(picks.length, "clip")} selected` : pickAll.length > MAX_BATCH ? `Select the first ${MAX_BATCH} of ${pickAll.length} ready for YouTube` : `Select all ${pickAll.length} ready for YouTube`}</span>
             </label>
+            {tooMany && <span className="small warn-text">At most {MAX_BATCH} at a time: untick {picks.length - MAX_BATCH}.</span>}
             {picks.length > 0 && (
-              <PublishButton clipIds={picks} status={status} primary label={`Post ${plural(picks.length, "clip")} to YouTube`} disabled={tooMany} title={tooMany ? "At most 50 at a time" : undefined} onDone={afterPosting} />
+              <PublishButton clipIds={picks} status={status} primary label={`Post ${plural(picks.length, "clip")} to YouTube`} disabled={tooMany} onDone={afterPosting} />
             )}
           </div>
         )}

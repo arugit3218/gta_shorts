@@ -725,9 +725,17 @@ class DirectorService:
             changes["analysis"] = (clip.get("analysis") or {}) | analysis
         if not changes:
             return
+        from ..jobs.pipeline import keep_caption_span, render_signature
+
         if "start" in changes or "end" in changes:
             record_ctx(self.ctx, clip["id"], "trimmed", before={"start": clip["start"], "end": clip["end"]}, after={"start": changes.get("start", clip["start"]), "end": changes.get("end", clip["end"])}, actor="claude")
-            if clip["render_status"] in ("done", "failed"):
+            edit = keep_caption_span(clip.get("edit") or {}, clip["start"], clip["end"])
+            if edit != (clip.get("edit") or {}):
+                changes["edit"] = edit
+        if clip["render_status"] in ("done", "failed"):
+            project = self.ctx.db.one("SELECT * FROM projects WHERE id = ?", (clip["project_id"],))
+            # a trim, or a title burned into the video that now reads differently
+            if render_signature(self.ctx, project, clip | changes) != render_signature(self.ctx, project, clip):
                 changes["render_status"] = "stale"
         t = {k: changes[k] for k in ("title", "hook") if k in changes}
         if t:

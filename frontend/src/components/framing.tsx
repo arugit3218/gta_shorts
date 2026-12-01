@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { api, media } from "../api";
-import type { Layout, Project, StreamLayout } from "../types";
+import type { Clip, Layout, Project, StreamLayout } from "../types";
 import { Icon } from "./Icon";
+import { OnYouTubeNote } from "./publish";
 import { Alert, Modal, Spinner, useToast } from "./ui";
 
 type Box = [number, number, number, number];
@@ -123,7 +124,7 @@ function BoxPicker({ src, box, onChange }: { src: string; box: Box | null; onCha
   );
 }
 
-export function FramingDialog({ project, selected = [], onClose, onDone }: { project: Project; selected?: string[]; onClose: () => void; onDone: () => void }) {
+export function FramingDialog({ project, clips, selected = [], onClose, onDone }: { project: Project; clips: Clip[]; selected?: string[]; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const saved = project.options.stream_layout;
   const chosen = project.options.layout as Layout | undefined;
@@ -137,6 +138,9 @@ export function FramingDialog({ project, selected = [], onClose, onDone }: { pro
   const src = media.frame(project.id, t, frameV);
   const srcAspect = project.width && project.height ? project.width / project.height : 16 / 9;
   const showStream = layout === "stream" || layout === "game43" || layout === "auto";
+  const targets = clips.filter((x) => (scope === "selected" ? selected.includes(x.id) : scope === "approved" ? x.status === "approved" : scope === "unrejected" ? x.status !== "rejected" : true));
+  // the webcam box belongs to the video, so changing it affects clips outside this selection too
+  const boxChanged = showStream && !!st.cam && JSON.stringify([st.cam, st.cam_height, st.game_x, st.cam_top]) !== JSON.stringify([saved?.cam, saved?.cam_height, saved?.game_x, saved?.cam_top]);
 
   const detect = async () => {
     setDetecting(true);
@@ -247,8 +251,10 @@ export function FramingDialog({ project, selected = [], onClose, onDone }: { pro
             </div>
           )}
           {layout === "auto" && !st.cam && <Alert kind="info">Auto will try to find the webcam in each clip by itself. Marking it here makes every clip consistent.</Alert>}
+          {boxChanged && <span className="hint">The webcam box is shared by the whole video: this video's other Auto, Stream and Gaming clips will need re-rendering too.</span>}
         </div>
       )}
+      <OnYouTubeNote clips={targets} />
     </Modal>
   );
 }

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import psutil
 from fastapi import APIRouter, Depends, Query
+from pydantic import ValidationError
 
 from ..config import MODE_PRESETS, Mode
 from ..context import AppContext
@@ -15,7 +16,7 @@ from ..errors import InvalidInput, NotFound
 from ..jobs.worker import Worker
 from ..llm import ollama
 from ..media import ffmpeg as ff
-from ..storage import GB, MB, dir_size, free_bytes
+from ..storage import GB, MB, dir_size, ensure_space, free_bytes
 from ..transcription.service import list_models
 from .deps import ctx, worker
 from .projects import _job_public
@@ -187,8 +188,33 @@ def get_settings(c: AppContext = Depends(ctx)):
     return c.settings.get().model_dump(mode="json")
 
 
+def _carry_over(c: AppContext, old: Path, new: Path) -> None:
+    """A new working folder starts with the music library and the cached transcripts of the old one (copies;
+    videos themselves stay where they are)."""
+    todo: list[tuple[Path, Path]] = []
+    for name in ("cache", "library"):
+        src = old / name
+        if not src.is_dir():
+            continue
+        if new.resolve().is_relative_to(src.resolve()):
+            raise InvalidInput(f"Choose a folder outside the current {name} folder.")
+        todo += [(f, new / name / f.relative_to(src)) for f in src.rglob("*") if f.is_file()]
+    todo = [(f, dst) for f, dst in todo if not dst.exists()]
+    s = c.settings.get()
+    ensure_space(new, sum(f.stat().st_size for f, _ in todo), int(s.min_free_gb * GB), "moving your music library and cache")
+    try:
+        for f, dst in todo:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            part = dst.with_name(dst.name + ".part")  # a half-copied file is never taken for the real one
+            shutil.copy2(f, part)
+            part.replace(dst)
+    except OSError as e:
+        raise InvalidInput(f"Couldn't copy your files to the new folder: {e.strerror or e}") from e
+
+
 @router.put("/settings")
-def put_settings(patch: dict, c: AppContext = Depends(ctx)):
+def put_settings(patch: dict, c: AppContext = Depends(ctx), w: Worker = Depends(worker)):
+    patch = {k: v for k, v in patch.items() if k != "past_work_dirs"}  # kept by the app itself
     if "work_dir" in patch and patch["work_dir"]:
         p = Path(str(patch["work_dir"])).expanduser()
         if not p.is_absolute():
@@ -208,9 +234,24 @@ def put_settings(patch: dict, c: AppContext = Depends(ctx)):
     if patch.get("mode") == "low":
         patch = {"output_height": 720, "llm_enabled": False, **patch}
     try:
+        if "work_dir" in patch:
+            # (not c.paths.work: that creates it, which fails when its drive is unplugged — the reason to change it)
+            current = c.settings.get().work_dir
+            old = Path(current) if current else c.paths.home / "work"
+            new = Path(str(patch["work_dir"])).expanduser() if patch["work_dir"] else c.paths.home / "work"
+            if new.resolve() != old.resolve():
+                if w.current_job_id():
+                    raise InvalidInput("A video is being processed. Change the working directory when it has finished.")
+                new.mkdir(parents=True, exist_ok=True)
+                _carry_over(c, old, new)
+                past = [p for p in c.settings.get().past_work_dirs if p != str(old)]
+                patch = patch | {"past_work_dirs": [*past, str(old)]}
         return c.settings.update(patch).model_dump(mode="json")
-    except ValueError as e:
-        raise InvalidInput(str(e).split("\n")[-1] if "\n" in str(e) else str(e)) from e
+    except ValidationError as e:
+        err = e.errors()[0]
+        field = " ".join(str(x) for x in err["loc"]).replace("_", " ").capitalize()
+        why = err["msg"].removeprefix("Value error, ")
+        raise InvalidInput(f"{field}: {why}" if field else why) from e
 
 
 @router.get("/models")
@@ -257,6 +298,10 @@ def cancel_job(job_id: str, w: Worker = Depends(worker)):
 
 
 # ---------------------------------------------------------------------------------- storage
+def _temp_dirs(c: AppContext) -> list[Path]:
+    return [d for root in c.paths.work_roots() for d in (root / "projects").glob("*/tmp")]
+
+
 def _storage_items(c: AppContext) -> dict:
     work = c.paths.work
     from .projects import montage_refs, stage_of
@@ -264,7 +309,7 @@ def _storage_items(c: AppContext) -> dict:
     refs = montage_refs(c)
     projects = []
     for p in c.db.query("SELECT id, name, status, source_type, source_path, audio_path, source_owned FROM projects ORDER BY created_at DESC"):
-        pdir = work / "projects" / p["id"]
+        pdir = c.paths.find_project_dir(p["id"])
         src = Path(p["source_path"]) if p["source_path"] else None
         aud = Path(p["audio_path"]) if p["audio_path"] else None
         aud_mb = round(aud.stat().st_size / MB, 1) if aud and aud.exists() and p["source_owned"] else 0
@@ -281,7 +326,7 @@ def _storage_items(c: AppContext) -> dict:
                 "smart": bool(aud and aud.exists() and not (src and src.exists())),
             }
         )
-    temp = sum(dir_size(d) for d in (work / "projects").glob("*/tmp")) if (work / "projects").exists() else 0
+    temp = sum(dir_size(d) for d in _temp_dirs(c))
     partial = sum(f.stat().st_size for f in work.rglob("*.part*") if f.is_file())
     known = {str(Path(p["source_path"])) for p in c.db.query("SELECT source_path FROM projects WHERE source_path IS NOT NULL")}
     known |= {str(Path(p["audio_path"])) for p in c.db.query("SELECT audio_path FROM projects WHERE audio_path IS NOT NULL")}
@@ -318,13 +363,13 @@ def cleanup(body: dict, c: AppContext = Depends(ctx), w: Worker = Depends(worker
     targets = set(body.get("targets") or ["temp", "partial"])
     if not targets <= {"temp", "partial", "cache", "orphans"}:
         raise InvalidInput("Unknown cleanup target")
-    if w.current_job_id() and targets & {"temp", "partial", "cache"}:
-        raise InvalidInput("A job is running; wait for it to finish before cleaning temporary files.")
+    if w.current_job_id():  # its half-downloaded and temporary files look unused
+        raise InvalidInput("A job is running; wait for it to finish before cleaning up.")
     work = c.paths.work
     freed = 0
     items = _storage_items(c)
-    if "temp" in targets and (work / "projects").exists():
-        for d in (work / "projects").glob("*/tmp"):
+    if "temp" in targets:
+        for d in _temp_dirs(c):
             freed += dir_size(d)
             shutil.rmtree(d, ignore_errors=True)
     if "partial" in targets:

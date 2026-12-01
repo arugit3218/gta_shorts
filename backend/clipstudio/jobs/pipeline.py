@@ -813,12 +813,25 @@ def clip_words(ctx: AppContext, project: dict, clip: dict) -> list[CapWord]:
     start, end = clip["start"], clip["end"]
     if edited:
         src = edited
+        span = clip["edit"].get("caption_span")  # the range the words were fixed in
+        if span and (start < span[0] - 0.05 or end > span[1] + 0.05):  # trimmed longer since: the new part comes from the transcript
+            t = load_transcript(ctx, project["id"])
+            if t is not None:
+                extra = [{"w": w.w, "s": w.s, "e": w.e} for w in t.words if w.e <= span[0] + 0.05 or w.s >= span[1] - 0.05]
+                src = sorted([*edited, *extra], key=lambda w: w["s"])
     else:
         t = load_transcript(ctx, project["id"])
         if t is None:
             return []
         src = [{"w": w.w, "s": w.s, "e": w.e} for w in t.words]
     return [CapWord(w["w"], max(0.0, w["s"] - start), min(end, w["e"]) - start) for w in src if w["e"] > start + 0.05 and w["s"] < end - 0.05]
+
+
+def keep_caption_span(edit: dict, start: float, end: float) -> dict:
+    """Call before a clip's trim moves, with its current range: captions fixed by hand cover that range only."""
+    if edit.get("caption_words") and not edit.get("caption_span"):
+        return edit | {"caption_span": [start, end]}
+    return edit
 
 
 def media_for_clip(ctx: AppContext, project: dict, start: float, end: float, *, cancel: CancelToken | None = None) -> tuple[Path, float, int, int, float]:
