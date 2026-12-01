@@ -5,6 +5,7 @@ import { LinesEditor, ListEditor, TYPE_LABEL, useSafeZones } from "../components
 import { HelpTip } from "../components/help";
 import { HOOK_TEMPLATES, HookStylePicker, END_TEMPLATES } from "../components/polish";
 import { PostQueue, PostedBadge } from "../components/posting";
+import { YouTubeDefaults } from "../components/publish";
 import { Icon } from "../components/Icon";
 import { CoverageStatus, LogoPlacer, captionLogoOverlap } from "../components/logoPlacer";
 import { LAYOUT_OPTIONS } from "../components/framing";
@@ -139,6 +140,7 @@ export default function CampaignView() {
           </div>
           <p className="sub">
             {plural(camp.projects, "video")} · {plural(camp.clips, "clip")} · {camp.approved} approved · {camp.ready_total ?? ready.length} ready to post
+            {(camp.going_total ?? 0) > 0 && ` · ${camp.going_total} on the way`}
             {(camp.posted_total ?? 0) > 0 && ` · ${camp.posted_total} posted`}
             {(camp.post_stats?.counted ?? 0) > 0 && ` · ${fmtCount(camp.post_stats!.views)} views`}
           </p>
@@ -1592,6 +1594,7 @@ function PostingTab({ b, set, setSub }: { b: Brief; set: SetFn; setSub: SetSubFn
 
   return (
     <div className="grid cols-2" style={{ alignItems: "start" }}>
+      {(!b.platforms.length || b.platforms.includes("shorts")) && <YouTubeDefaults v={b.youtube} disclosure={!!b.disclosure.text} onChange={(v) => set("youtube", v)} />}
       <section className="card">
         <div className="card-head">
           <h2>Caption</h2>

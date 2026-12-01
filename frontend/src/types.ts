@@ -385,6 +385,8 @@ export interface Clip {
   posted?: PostedMap;
   /** Platforms its campaign posts to (both without a campaign). */
   post_platforms?: Platform[];
+  /** newest automatic post, if it ever had one */
+  publish?: { state: PublishState; publish_at: number | null; error: string | null } | null;
   picker?: string | null;
   found_by?: string[];
   claude_why?: string | null;
@@ -402,6 +404,96 @@ export interface PostMark {
   stats_at?: number;
   stats_error?: string | null;
 }
+export type PublishState = "waiting" | "uploading" | "check" | "uploaded" | "scheduled" | "posted" | "failed" | "cancelled";
+export type PublishMode = "all" | "sequence" | "spaced";
+export type Visibility = "private" | "unlisted" | "public";
+
+export interface PostingChannel {
+  id: string;
+  platform: "youtube";
+  name: string;
+  handle: string | null;
+  status: "connected" | "expired";
+  error: string | null;
+  created_at: number;
+  waiting: number;
+  scheduled: number;
+  uploading: number;
+  today: number;
+}
+
+export interface PostingStatus {
+  /** start of the Google client id, or null when none is saved */
+  client: string | null;
+  redirect_port: number;
+  channels: PostingChannel[];
+  /** why posting is paused (null = it isn't) */
+  paused: string | null;
+  counts: Partial<Record<PublishState, number>>;
+  parallel: number;
+  daily_cap: number;
+  categories: Record<string, string>;
+}
+
+export interface PublishJob {
+  id: string;
+  batch_id: string;
+  position: number;
+  mode: PublishMode;
+  clip_id: string;
+  clip_title: string | null;
+  project_id: string;
+  campaign_id: string | null;
+  channel_id: string;
+  channel_name: string;
+  channel_status: "connected" | "expired" | "disconnected" | null;
+  platform: Platform;
+  title: string;
+  visibility: Visibility;
+  publish_at: number | null;
+  state: PublishState;
+  progress: number;
+  code: string | null;
+  error: string | null;
+  video_id: string | null;
+  url: string | null;
+  studio_url: string | null;
+  can_retry: boolean;
+  can_check: boolean;
+  created_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+  updated_at: number;
+}
+
+export interface YouTubeSpec {
+  channel_id: string;
+  visibility: Visibility;
+  made_for_kids: boolean | null;
+  paid_promotion: boolean | null;
+  synthetic: boolean | null;
+  category: string;
+}
+
+export interface PreparedClip {
+  clip_id: string;
+  name: string;
+  project_id: string;
+  score: number;
+  updated_at: number;
+  duration: number;
+  ok: boolean;
+  problems: string[];
+  warnings: string[];
+  manual: string[];
+  title: string;
+  description: string;
+  campaign: { id: string; name: string } | null;
+  defaults: YouTubeSpec | null;
+  /** the campaign has a paid-post label */
+  disclosure: boolean;
+}
+
 export type PostedMap = Partial<Record<Platform, PostMark>>;
 
 export interface Word {
@@ -470,6 +562,8 @@ export interface Settings {
   index_audio_events: boolean;
   index_embeddings: boolean;
   index_chat: boolean;
+  publish_parallel: number;
+  publish_daily_cap: number;
 }
 
 export interface SystemStatus {
@@ -496,6 +590,8 @@ export interface Dashboard {
   disk_free_mb: number;
   campaigns: number;
   todo: {
+    posting?: { id: string; clip_id: string; title: string; state: PublishState; error: string | null; campaign_id: string | null }[];
+    reconnect?: { id: string; name: string }[];
     claude_waiting?: { n: number; prompt: string; videos: { id: string; name: string; pick_state: PickState; campaign: string | null }[] };
     review: { project_id: string; name: string; campaign: string | null; n: number }[];
     render: { project_id: string; name: string; campaign: string | null; n: number }[];
@@ -614,6 +710,7 @@ export interface Brief {
   disclosure: { text: string; on_screen: boolean; in_caption: boolean; corner: Corner };
   hook_overlay: { enabled: boolean; duration: number; text: string; source?: HookSource | ""; design?: HookDesign | null };
   clip_choice?: "" | "hand" | "auto";
+  youtube: YouTubeSpec;
   end_text: EndTextSpec;
   allow_music: boolean;
   allow_sfx: boolean;
@@ -687,6 +784,9 @@ export interface Campaign {
   project_list?: Project[];
   ready?: ReadyClip[];
   ready_total?: number;
+  /** going out by themselves: waiting to upload, uploading or scheduled */
+  going_clips?: ReadyClip[];
+  going_total?: number;
   posted_clips?: ReadyClip[];
   posted_total?: number;
   post_platforms?: Platform[];

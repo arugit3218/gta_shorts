@@ -42,9 +42,40 @@ def is_done(posted: dict[str, dict] | None, platforms: list[str]) -> bool:
     return bool(posted) and all(p in posted for p in platforms)
 
 
+# a posting job in one of these states still belongs to its clip: the clip must not be deleted or posted twice
+LIVE_STATES = ("waiting", "uploading", "check", "uploaded", "scheduled")
+# ... and in one of these nothing is needed from the person: it goes out by itself
+ON_THE_WAY = ("waiting", "uploading", "scheduled")
+
+
+def _in(states: Iterable[str]) -> str:
+    return "(" + ",".join(f"'{s}'" for s in states) + ")"
+
+
 def posted_ids(db: Database) -> set[str]:
-    """Every clip that has been posted somewhere (protected from re-processing)."""
-    return {r["clip_id"] for r in db.query("SELECT DISTINCT clip_id FROM posts")}
+    """Every clip that has been posted somewhere or is being posted (protected from re-processing)."""
+    return {r["clip_id"] for r in db.query(f"SELECT clip_id FROM posts UNION SELECT clip_id FROM publish_jobs WHERE state IN {_in(LIVE_STATES)}")}
+
+
+def on_the_way(db: Database) -> set[tuple[str, str]]:
+    """(clip id, platform) pairs an automatic post is taking care of."""
+    return {(r["clip_id"], r["platform"]) for r in db.query(f"SELECT clip_id, platform FROM publish_jobs WHERE state IN {_in(ON_THE_WAY)}")}
+
+
+def latest_jobs(db: Database, clip_ids: list[str]) -> dict[str, dict]:
+    """clip id → where its newest automatic post stands (for badges); absent when it never had one."""
+    out: dict[str, dict] = {}
+    for i in range(0, len(clip_ids), 500):
+        part = clip_ids[i : i + 500]
+        for r in db.query(f"SELECT clip_id, state, publish_at, error FROM publish_jobs WHERE clip_id IN ({','.join('?' * len(part))}) ORDER BY rowid", tuple(part)):
+            out[r["clip_id"]] = {k: r[k] for k in ("state", "publish_at", "error")}
+    return out
+
+
+def is_on_the_way(clip_id: str, posted: dict[str, dict] | None, platforms: list[str], moving: set[tuple[str, str]]) -> bool:
+    """Not posted everywhere yet, but every platform left is going out by itself."""
+    left = [p for p in platforms if p not in (posted or {})]
+    return bool(left) and all((clip_id, p) in moving for p in left)
 
 
 def done_ids(db: Database) -> set[str]:
@@ -65,7 +96,7 @@ def done_ids(db: Database) -> set[str]:
     return {cid for cid, have in plats.items() if all(p in have for p in need[cid])}
 
 
-def mark(db: Database, clip_id: str, platform: str, url: str | None) -> None:
+def mark(db: Database, clip_id: str, platform: str, url: str | None, at: float | None = None) -> None:
     # a new link means the old numbers belong to another post: clear them
     db.execute(
         "INSERT INTO posts (clip_id, platform, url, posted_at) VALUES (?, ?, ?, ?) "
@@ -73,7 +104,7 @@ def mark(db: Database, clip_id: str, platform: str, url: str | None) -> None:
         "views = CASE WHEN posts.url IS excluded.url THEN posts.views END, likes = CASE WHEN posts.url IS excluded.url THEN posts.likes END, "
         "comments = CASE WHEN posts.url IS excluded.url THEN posts.comments END, stats_at = CASE WHEN posts.url IS excluded.url THEN posts.stats_at END, "
         "stats_error = CASE WHEN posts.url IS excluded.url THEN posts.stats_error END",
-        (clip_id, platform, url or None, time.time()),
+        (clip_id, platform, url or None, at or time.time()),
     )
     from ..picking.learn import record
 

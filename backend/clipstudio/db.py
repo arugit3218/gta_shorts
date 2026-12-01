@@ -89,6 +89,41 @@ CREATE TABLE IF NOT EXISTS posts (
     posted_at REAL NOT NULL,
     PRIMARY KEY (clip_id, platform)
 );
+-- Automatic posting (backend/clipstudio/publish/). Logins are in the Keychain, never here. A disconnected
+-- channel keeps its row, so reconnecting it finds its scheduled clips again.
+CREATE TABLE IF NOT EXISTS channels (
+    id TEXT PRIMARY KEY,
+    platform TEXT NOT NULL,             -- youtube
+    external_id TEXT NOT NULL,          -- the platform's own channel id
+    name TEXT NOT NULL, handle TEXT,
+    status TEXT NOT NULL,               -- connected | expired | disconnected
+    error TEXT,
+    created_at REAL NOT NULL, updated_at REAL NOT NULL,
+    UNIQUE (platform, external_id)
+);
+CREATE TABLE IF NOT EXISTS publish_jobs (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0,
+    mode TEXT NOT NULL DEFAULT 'all',   -- all | sequence (one after another) | spaced
+    clip_id TEXT NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
+    channel_id TEXT NOT NULL, channel_name TEXT NOT NULL,
+    platform TEXT NOT NULL DEFAULT 'shorts',
+    title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',
+    category TEXT NOT NULL DEFAULT '22',
+    visibility TEXT NOT NULL,           -- private | unlisted | public (what it should end up as)
+    made_for_kids INTEGER NOT NULL, paid_promotion INTEGER NOT NULL, synthetic INTEGER NOT NULL,
+    publish_at REAL,                    -- goes public at this time; NULL = as soon as it is uploaded
+    state TEXT NOT NULL,                -- waiting | uploading | check | uploaded | scheduled | posted | failed | cancelled
+    progress REAL NOT NULL DEFAULT 0,
+    code TEXT, error TEXT,
+    session_url TEXT,                   -- upload in progress: lets it resume instead of starting a second copy
+    final_sent INTEGER NOT NULL DEFAULT 0, -- the last bytes went out: the video may exist even without an answer
+    file_path TEXT, file_size INTEGER, file_mtime REAL,
+    video_id TEXT, url TEXT,
+    checked_at REAL,
+    created_at REAL NOT NULL, started_at REAL, finished_at REAL, updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS publish_state (key TEXT PRIMARY KEY, value TEXT);
 -- Clip-selection funnel (backend/clipstudio/picking/). Candidates, judgments and rounds go with
 -- their project; clip_events, tool_calls and director_sessions deliberately outlive it (learning
 -- history and the token log).
@@ -156,6 +191,8 @@ CREATE INDEX IF NOT EXISTS idx_judgments_project ON judgments(project_id, cid);
 CREATE INDEX IF NOT EXISTS idx_events_clip ON clip_events(clip_id, at);
 CREATE INDEX IF NOT EXISTS idx_events_channel ON clip_events(channel, kind, at);
 CREATE INDEX IF NOT EXISTS idx_calls_session ON tool_calls(session_id, at);
+CREATE INDEX IF NOT EXISTS idx_publish_state ON publish_jobs(state, created_at);
+CREATE INDEX IF NOT EXISTS idx_publish_clip ON publish_jobs(clip_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_exports_source ON exports(source_key);
 CREATE INDEX IF NOT EXISTS idx_clips_project ON clips(project_id, rank);
@@ -165,6 +202,8 @@ JSON_COLS = {
     "options", "payload", "stages", "analysis", "meta", "edit", "brief", "extra", "recipe",
     # picking funnel
     "found_by", "families", "features", "boundary", "before", "after", "codes", "adjustments", "want_more",
+    # publishing
+    "tags",
 }
 
 # Columns added after the first release: (table, column, DDL). Applied idempotently at startup.
@@ -192,6 +231,8 @@ MIGRATIONS = [
 # Indexes on migrated columns can't live in SCHEMA (it runs before the columns exist on old databases).
 POST_MIGRATION_SQL = [
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_clips_pick ON clips(project_id, pick_id) WHERE pick_id IS NOT NULL",
+    # a clip is never being posted twice to the same platform (campaigns/posting.py LIVE_STATES)
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_publish_live ON publish_jobs(clip_id, platform) WHERE state IN ('waiting','uploading','check','uploaded','scheduled')",
 ]
 
 
@@ -262,7 +303,7 @@ class Database:
         self.execute(f"INSERT INTO {table} ({cols}) VALUES ({qs})", tuple(v.values()))
 
     def update(self, table: str, row_id: str, values: dict[str, Any]) -> None:
-        if table in ("projects", "clips", "campaigns"):
+        if table in ("projects", "clips", "campaigns", "channels", "publish_jobs"):
             values = values | {"updated_at": time.time()}
         v = self._encode(values)
         sets = ", ".join(f'"{c}" = ?' for c in v)

@@ -100,7 +100,7 @@ def _todo(c: AppContext) -> dict:
     from pathlib import Path as _P
 
     from ..campaigns.models import Brief
-    from ..campaigns.posting import done_ids
+    from ..campaigns.posting import done_ids, on_the_way, platforms_of, posted_map
     from .projects import montage_refs, stage_of
 
     db = c.db
@@ -122,12 +122,16 @@ def _todo(c: AppContext) -> dict:
         "SELECT cl.id, cl.title, cl.project_id FROM clips cl WHERE cl.render_status = 'failed' ORDER BY cl.updated_at DESC LIMIT 6"
     )
     # ready to post = approved, rendered and not yet marked posted on every platform it needs
+    moving = {cid for cid, _ in on_the_way(db)}
+    posted_now = posted_map(db, moving) if moving else {}
     counts: dict = {}
     for r in db.query(
-        "SELECT cl.id, p.campaign_id, cp.name FROM clips cl JOIN projects p ON p.id = cl.project_id LEFT JOIN campaigns cp ON cp.id = p.campaign_id "
+        "SELECT cl.id, p.campaign_id, cp.name, cp.brief FROM clips cl JOIN projects p ON p.id = cl.project_id LEFT JOIN campaigns cp ON cp.id = p.campaign_id "
         "WHERE cl.status = 'approved' AND cl.render_status = 'done' AND (cp.id IS NULL OR cp.status = 'active')"  # archived campaigns don't nag
     ):
         if r["id"] not in done:
+            if r["id"] in moving and all(p in posted_now.get(r["id"], {}) or p == "shorts" for p in platforms_of(r["brief"] or None)):
+                continue  # going out by itself
             e = counts.setdefault(r["campaign_id"], {"campaign_id": r["campaign_id"], "name": r["name"], "n": 0})
             e["n"] += 1
     ready = sorted(counts.values(), key=lambda e: -e["n"])[:6]
@@ -155,7 +159,17 @@ def _todo(c: AppContext) -> dict:
         "WHERE p.pick_state IN ('waiting','judging','partly_picked') ORDER BY p.created_at LIMIT 10"
     )
     claude_waiting = {"n": len(claude), "videos": claude, "prompt": f"Clip the next waiting video in {claude[0]['campaign'] or 'ClipStudio'}" if claude else ""}
+    # posts that need the person: failed, unsure whether it arrived, left private with a reason, or a login to renew
+    posting = db.query(
+        "SELECT j.id, j.clip_id, j.title, j.state, j.error, p.campaign_id FROM publish_jobs j JOIN clips cl ON cl.id = j.clip_id JOIN projects p ON p.id = cl.project_id "
+        "WHERE j.rowid = (SELECT MAX(x.rowid) FROM publish_jobs x WHERE x.clip_id = j.clip_id) AND ((j.state = 'failed' AND NOT EXISTS (SELECT 1 FROM posts po WHERE po.clip_id = j.clip_id AND po.platform = j.platform)) "
+        "OR j.state = 'check' OR (j.state = 'uploaded' AND j.code IS NOT NULL) OR (j.state = 'scheduled' AND j.code IS NOT NULL) OR (j.state = 'posted' AND j.code = 'removed' AND j.finished_at > ?)) ORDER BY j.updated_at DESC LIMIT 6",
+        (time.time() - 3 * 86400,),
+    )
+    reconnect = db.query("SELECT id, name FROM channels WHERE status = 'expired' AND EXISTS (SELECT 1 FROM publish_jobs j WHERE j.channel_id = channels.id AND j.state IN ('waiting','scheduled','uploaded','check'))")
     return {
+        "posting": posting,
+        "reconnect": reconnect,
         "claude_waiting": claude_waiting,
         "review": review,
         "render": render,

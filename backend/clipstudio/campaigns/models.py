@@ -17,6 +17,7 @@ from ..media.hooks import HookDesign
 CampaignType = Literal["clipping", "logo", "music", "ugc"]
 Platform = Literal["reels", "shorts"]
 LogoZone = Literal["any", "top_half", "bottom_half", "top", "middle", "bottom", "top_left", "top_right", "bottom_left", "bottom_right"]
+Visibility = Literal["private", "unlisted", "public"]
 Corner = Literal["top_left", "top_right", "bottom_left", "bottom_right"]
 
 
@@ -92,6 +93,17 @@ class EndText(BaseModel):
     look: Literal["overlay", "card"] = "overlay"  # card: video dimmed and blurred behind the text
 
 
+class YouTubeSpec(BaseModel):
+    """How this campaign's Shorts are posted. ``None`` = not decided: the person is asked when posting."""
+
+    channel_id: str = Field("", max_length=40)  # a connected channel ("" = ask, or the only one)
+    visibility: Visibility = "private"
+    made_for_kids: bool | None = None
+    paid_promotion: bool | None = None
+    synthetic: bool | None = None  # realistic altered or AI-made content
+    category: str = Field("20", pattern=r"^\d{1,3}$")  # YouTube category id (20 = Gaming)
+
+
 class Brief(BaseModel):
     name: str = Field("Untitled campaign", max_length=200)
     source: str = Field("", max_length=80, description="where the campaign is from, e.g. 'Clipster' (free text)")
@@ -144,6 +156,7 @@ class Brief(BaseModel):
     captions: bool = True  # False = no captions on any of this campaign's videos
     # where captions sit for every clip (centre, fraction of the height); None = the caption look's own spot
     caption_position: float | None = Field(None, ge=0.1, le=0.92)
+    youtube: YouTubeSpec = YouTubeSpec()
 
     @field_validator("required_hashtags")
     @classmethod

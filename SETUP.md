@@ -141,6 +141,6 @@ cd frontend && npm install && npm run build && cd ..
 
 ## What stays on your Mac
 
-Everything. The app only listens on your own computer (`127.0.0.1`), has no telemetry, and needs no API keys. It uses the internet in only two cases: downloading a video from a link you paste, and the model download in step 4.
+Everything. The app only listens on your own computer (`127.0.0.1`), has no telemetry, and needs no API keys. It uses the internet only to download a video from a link you paste, for the model download in step 4, and to post to YouTube if you connect a channel (Settings → Posting; each post is confirmed by you, and the login stays in the macOS Keychain).
 
 Your videos, transcripts, clips and settings are stored in `data/` inside the project folder, or in your chosen working directory. That folder is never committed to Git.

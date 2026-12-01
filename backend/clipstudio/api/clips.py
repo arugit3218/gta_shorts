@@ -36,7 +36,7 @@ router = APIRouter(prefix="/api", tags=["clips"])
 RENDER_AFFECTING = {"start", "end", "edit", "caption_words", "reset_captions", "remove_music"}
 
 
-def public_clip(c: dict, feat: dict | None = None, *, posted: dict | None = None, platforms: list[str] | None = None) -> dict:
+def public_clip(c: dict, feat: dict | None = None, *, posted: dict | None = None, platforms: list[str] | None = None, publish: dict | None = None) -> dict:
     out = {k: c[k] for k in ("id", "project_id", "rank", "start", "end", "score", "title", "hook", "description", "category", "status", "render_status", "render_error", "created_at", "updated_at")}
     out["duration"] = round(c["end"] - c["start"], 2)
     out["analysis"] = c["analysis"]
@@ -52,6 +52,7 @@ def public_clip(c: dict, feat: dict | None = None, *, posted: dict | None = None
     out["version"] = int(c["updated_at"] * 1000)
     out["exported"] = c["meta"].get("exported")
     out["posted"] = posted or {}
+    out["publish"] = publish
     if platforms is not None:
         out["post_platforms"] = platforms
     if feat is not None:
@@ -69,7 +70,8 @@ def _with_features(c: AppContext, project: dict, clips: list[dict]) -> list[dict
     _, brief = campaign_brief(c, project)
     posted = posting.posted_map(c.db, [x["id"] for x in clips])
     plats = posting.platforms_of(brief)
-    return [public_clip(x, features(c, project, x, brief), posted=posted.get(x["id"]), platforms=plats) for x in clips]
+    jobs = posting.latest_jobs(c.db, [x["id"] for x in clips])
+    return [public_clip(x, features(c, project, x, brief), posted=posted.get(x["id"]), platforms=plats, publish=jobs.get(x["id"])) for x in clips]
 
 
 @router.get("/projects/{project_id}/clips")

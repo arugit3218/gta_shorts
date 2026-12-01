@@ -16,7 +16,7 @@ from ..db import new_id
 from ..errors import InvalidInput, NotFound
 from .models import Brief, SoundRule
 
-PER_CAMPAIGN = ("name", "url", "cpm", "min_views", "max_payout", "raw_brief", "brief_sources")
+PER_CAMPAIGN = ("name", "url", "cpm", "min_views", "max_payout", "raw_brief", "brief_sources", "youtube")
 PREVIEWS = ("logo_preview.png", "logo_preview_crop.png")
 
 

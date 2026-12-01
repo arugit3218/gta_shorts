@@ -5,6 +5,7 @@ import { fmtAgo, fmtCount, fmtDuration } from "../format";
 import type { Campaign, Platform, PostedMap, ReadyClip } from "../types";
 import { CopyButton, PLATFORM_LABEL } from "./campaign";
 import { Icon } from "./Icon";
+import { JobStatus, PublishBar, PublishButton, isLive, usePostingStatus, usePublishJobs } from "./publish";
 import { Spinner, attempt, plural, useToast } from "./ui";
 
 export const PLATFORM_SHORT: Record<Platform, string> = { reels: "Instagram", shorts: "YouTube" };
@@ -149,14 +150,31 @@ const VERDICT_TEXT = (r: ReadyClip) =>
 export function PostQueue({ camp, onRefresh, goPosting }: { camp: Campaign; onRefresh: () => Promise<void>; goPosting: () => void }) {
   const toast = useToast();
   const [params] = useSearchParams();
-  const [view, setView] = useState<"todo" | "done">(params.get("show") === "posted" ? "done" : "todo");
+  const [view, setView] = useState<"todo" | "going" | "done">(params.get("show") === "posted" ? "done" : "todo");
   // local copy of posted marks so a click shows at once; the campaign reload then moves finished rows
   const [local, setLocal] = useState<Record<string, PostedMap>>({});
   const seq = useRef<Record<string, number>>({}); // latest click per row: only its refresh may clear the local copy
   const platforms = camp.post_platforms?.length ? camp.post_platforms : ALL;
   const todo = camp.ready ?? [];
   const done = camp.posted_clips ?? [];
-  const rows = view === "todo" ? todo : done;
+  const going = camp.going_clips ?? [];
+  const rows = view === "todo" ? todo : view === "going" ? going : done;
+  const pub = usePublishJobs({ campaign_id: camp.id }, () => void onRefresh());
+  const status = usePostingStatus(20000).data;
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const youtube = platforms.includes("shorts");
+  const canSelect = youtube && !!status?.channels.some((c) => c.status === "connected");
+  const pickable = (r: ReadyClip) => canSelect && r.has_video && r.render_status === "done" && r.verdict !== "fail" && !(local[r.id] ?? r.posted).shorts && !isLive(pub.byClip.get(r.id));
+  const picks = todo.filter((r) => sel.has(r.id) && pickable(r)).map((r) => r.id); // a clip that moved on drops out by itself
+  const pickAll = todo.filter(pickable);
+  const tooMany = picks.length > 50;
+  const afterPosting = async () => {
+    setSel(new Set());
+    await Promise.all([pub.refresh(), onRefresh()]);
+  };
+  const afterJob = async () => {
+    await Promise.all([pub.refresh(), onRefresh()]);
+  };
   const postedOf = (r: ReadyClip) => local[r.id] ?? r.posted;
   const changed = async (r: ReadyClip, p: PostedMap) => {
     const n = (seq.current[r.id] = (seq.current[r.id] ?? 0) + 1);
@@ -190,16 +208,48 @@ export function PostQueue({ camp, onRefresh, goPosting }: { camp: Campaign; onRe
           <button role="tab" aria-selected={view === "todo"} className={view === "todo" ? "active" : ""} onClick={() => setView("todo")}>
             To post <span className="count">{camp.ready_total ?? todo.length}</span>
           </button>
+          {((camp.going_total ?? 0) > 0 || view === "going") && (
+            <button role="tab" aria-selected={view === "going"} className={view === "going" ? "active" : ""} onClick={() => setView("going")}>
+              On the way <span className="count">{camp.going_total ?? going.length}</span>
+            </button>
+          )}
           <button role="tab" aria-selected={view === "done"} className={view === "done" ? "active" : ""} onClick={() => setView("done")}>
             Posted <span className="count">{camp.posted_total ?? done.length}</span>
           </button>
         </div>
       </div>
       <div className="card-body tight">
+        <PublishBar jobs={pub.jobs} paused={pub.jobs.some((j) => j.state === "waiting") ? pub.paused : null} onChange={pub.refresh} />
+        {view === "todo" && canSelect && pickAll.length > 0 && (
+          <div className={`pub-select ${picks.length ? "on" : ""}`}>
+            <label className="check small">
+              <input
+                type="checkbox"
+                checked={picks.length > 0 && picks.length === pickAll.length}
+                ref={(el) => {
+                  if (el) el.indeterminate = picks.length > 0 && picks.length < pickAll.length;
+                }}
+                onChange={(e) => setSel(new Set(e.target.checked ? pickAll.map((r) => r.id) : []))}
+              />
+              <span>{picks.length ? `${plural(picks.length, "clip")} selected` : `Select all ${pickAll.length} ready for YouTube`}</span>
+            </label>
+            {picks.length > 0 && (
+              <PublishButton clipIds={picks} status={status} primary label={`Post ${plural(picks.length, "clip")} to YouTube`} disabled={tooMany} title={tooMany ? "At most 50 at a time" : undefined} onDone={afterPosting} />
+            )}
+          </div>
+        )}
         {view === "done" && done.length > 0 && <StatsBar camp={camp} onRefresh={onRefresh} />}
         {view === "todo" && todo.length > 0 && (
           <p className="small muted" style={{ margin: "10px 0 2px" }}>
-            For each clip: <b>1</b> download the video, <b>2</b> copy the caption and post it in the app, <b>3</b> press <b>Mark posted</b>. Once it's marked on every platform it moves to Posted.
+            {canSelect ? (
+              <>
+                <b>YouTube:</b> press <b>Post to YouTube</b>, or tick several clips above.{platforms.includes("reels") && <> <b>Instagram:</b> download the video, copy the caption, post it in the app and press <b>Mark posted</b>.</>}
+              </>
+            ) : (
+              <>
+                For each clip: <b>1</b> download the video, <b>2</b> copy the caption and post it in the app, <b>3</b> press <b>Mark posted</b>. Once it's marked on every platform it moves to Posted.
+              </>
+            )}
           </p>
         )}
         {rows.length === 0 && (
@@ -208,11 +258,15 @@ export function PostQueue({ camp, onRefresh, goPosting }: { camp: Campaign; onRe
               ? (camp.outdated ?? 0) > 0
                 ? "Nothing to post right now. Some approved clips need re-rendering first (see the note at the top of Overview)."
                 : "Nothing to post. Approve clips on a video's page and render them: they show up here."
-              : "Nothing posted yet. Clips you mark as posted show here, with their links."}
+              : view === "going"
+                ? "Nothing on the way."
+                : "Nothing posted yet. Clips you post or mark as posted show here, with their links."}
           </p>
         )}
         {rows.map((r) => {
           const posted = postedOf(r);
+          const job = pub.byClip.get(r.id);
+          const can = pickable(r);
           return (
             <div className="pq-row" key={r.id}>
               <Link to={`/clips/${r.id}?tab=post`} className="pq-thumb" title="Open in the editor">
@@ -220,6 +274,22 @@ export function PostQueue({ camp, onRefresh, goPosting }: { camp: Campaign; onRe
               </Link>
               <div className="pq-body">
                 <div className="pq-head">
+                  {view === "todo" && can && (
+                    <input
+                      type="checkbox"
+                      className="pq-tick"
+                      aria-label={`Select “${r.title || "Untitled clip"}”`}
+                      checked={sel.has(r.id)}
+                      onChange={(e) =>
+                        setSel((s) => {
+                          const n = new Set(s);
+                          if (e.target.checked) n.add(r.id);
+                          else n.delete(r.id);
+                          return n;
+                        })
+                      }
+                    />
+                  )}
                   <div style={{ minWidth: 0 }}>
                     <b className="ellipsis" style={{ display: "block" }}>
                       {r.title || "Untitled clip"}
@@ -240,7 +310,7 @@ export function PostQueue({ camp, onRefresh, goPosting }: { camp: Campaign; onRe
                         <Icon name="alert" /> Fix
                       </Link>
                     )}
-                    {view === "todo" && r.render_status !== "done" ? (
+                    {view !== "done" && r.render_status !== "done" ? (
                       <span className="badge warn" title={r.render_status === "failed" ? "The last render failed. Open it to see why." : "Its video is out of date: re-render it (Overview note or the video's page) before posting the rest."}>
                         {r.render_status === "failed" ? "render failed" : "needs re-render"}
                       </span>
@@ -254,9 +324,10 @@ export function PostQueue({ camp, onRefresh, goPosting }: { camp: Campaign; onRe
                     </Link>
                   </div>
                 </div>
-                {view === "todo" ? (
+                {view !== "done" ? (
                   platforms.map((p) => {
                     const cap = r.captions?.[p];
+                    const mine = p === "shorts" && !posted[p] ? job : undefined;
                     return (
                       <div className={`pq-plat ${posted[p] ? "is-done" : ""}`} key={p}>
                         <div className="pq-plat-text">
@@ -272,17 +343,20 @@ export function PostQueue({ camp, onRefresh, goPosting }: { camp: Campaign; onRe
                               {w}
                             </span>
                           ))}
+                          {mine && (isLive(mine) || mine.state === "failed") && <JobStatus job={mine} paused={pub.paused} onChange={afterJob} />}
                         </div>
                         <div className="pq-plat-actions">
                           {cap && p === "shorts" && cap.title && !posted[p] && <CopyButton text={cap.title} label="Copy title" />}
                           {cap && !posted[p] && <CopyButton text={cap.caption} label="Copy caption" />}
-                          <PostedControl clipId={r.id} platform={p} posted={posted} onChange={(m) => changed(r, m)} />
+                          {p === "shorts" && !posted[p] && !isLive(mine) && mine?.state !== "failed" && (can || (status && !canSelect)) && <PublishButton clipIds={[r.id]} status={status} label="Post to YouTube" onDone={afterPosting} />}
+                          {!isLive(mine) || mine?.state === "check" || mine?.state === "uploaded" ? <PostedControl clipId={r.id} platform={p} posted={posted} onChange={(m) => changed(r, m)} /> : null}
                         </div>
                       </div>
                     );
                   })
                 ) : (
                   <div className="row wrap" style={{ gap: 8, marginTop: 6 }}>
+                    {job?.state === "posted" && job.code === "removed" && <JobStatus job={job} paused={pub.paused} onChange={afterJob} />}
                     {platforms.map((p) => (
                       <PostedControl key={p} compact clipId={r.id} platform={p} posted={posted} onChange={(m) => changed(r, m)} />
                     ))}
@@ -292,9 +366,9 @@ export function PostQueue({ camp, onRefresh, goPosting }: { camp: Campaign; onRe
             </div>
           );
         })}
-        {rows.length < (view === "todo" ? camp.ready_total ?? 0 : camp.posted_total ?? 0) && (
+        {rows.length < (view === "todo" ? camp.ready_total ?? 0 : view === "going" ? camp.going_total ?? 0 : camp.posted_total ?? 0) && (
           <p className="tiny muted" style={{ padding: "8px 0" }}>
-            Showing the latest {rows.length}. Post or mark these to see the rest.
+            Showing the latest {rows.length}. {view === "todo" ? "Post or mark these to see the rest." : ""}
           </p>
         )}
       </div>

@@ -5,6 +5,7 @@ import { CampaignSelect, CopyButton } from "../components/campaign";
 import { FramingDialog } from "../components/framing";
 import { RecipeSelect, describeRecipe } from "../components/polish";
 import { PostedBadge, postedState } from "../components/posting";
+import { PublishBadge } from "../components/publish";
 import { Icon } from "../components/Icon";
 import { Alert, Bar, Empty, JobTime, Modal, Spinner, StageList, StatusBadge, attempt, plural, toneOf, useDialogs, useToast } from "../components/ui";
 import { ShortcutHelp } from "../components/shortcuts";
@@ -891,6 +892,7 @@ export function ClipCard({
             </span>
           )}
           <PostedBadge posted={c.posted} platforms={c.post_platforms} />
+          {!c.posted?.shorts && <PublishBadge publish={c.publish} />}
           {c.render_status === "stale" && c.has_video && <span className="badge warn">edited</span>}
           {c.exported && <span className="badge info" title={c.exported.path}>exported</span>}
         </div>

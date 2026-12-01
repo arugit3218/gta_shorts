@@ -5,6 +5,7 @@ import { DEFAULT_POLISH, HOOK_TEMPLATES, HookStylePicker, PolishControls, Recipe
 import { Icon } from "../components/Icon";
 import { Alert, Bar, JobTime, Modal, Spinner, attempt, toneOf, useDialogs, useToast } from "../components/ui";
 import { PostedControl, postedState } from "../components/posting";
+import { JobStatus, PublishButton, isLive, usePostingStatus, usePublishJobs } from "../components/publish";
 import { ShortcutHelp } from "../components/shortcuts";
 import { fmtTime } from "../format";
 import { clipOrder, useHotkeys, usePoll } from "../hooks";
@@ -1633,6 +1634,14 @@ function CampaignPanel({ clip, dirty, campaign, onClip }: { clip: Clip; dirty: b
   const postedNow = posted ?? clip.posted ?? {};
   const platforms = (clip.post_platforms?.length ? clip.post_platforms : ["reels", "shorts"]) as Platform[];
   const state = postedState(postedNow, platforms);
+  const pub = usePublishJobs({ clip_id: clip.id }, onClip);
+  const posting = usePostingStatus(20000).data;
+  const job = pub.byClip.get(clip.id);
+  const afterJob = async () => {
+    await pub.refresh();
+    onClip();
+  };
+  const blocked = dirty ? "Save your edits first" : clip.status !== "approved" ? "Approve the clip first" : clip.render_status !== "done" || !clip.has_video ? "Render the clip with its latest edits first" : c?.verdict === "fail" ? "Fix the problems listed above first" : undefined;
 
   const saveCaption = async (p: string) => {
     try {
@@ -1761,10 +1770,10 @@ function CampaignPanel({ clip, dirty, campaign, onClip }: { clip: Clip; dirty: b
       <div className="divider" />
       <div className="stack sm">
         <div className="row between">
-          <span className="section-title">Mark as posted</span>
+          <span className="section-title">Post</span>
           {state.n > 0 && <span className={`badge ${state.done ? "success" : "info"}`}>{state.done ? "Posted everywhere" : `${state.n} of ${state.total} done`}</span>}
         </div>
-        <span className="small muted">After posting it in the app, mark it here (add the post's link if you like). Posted clips leave “Ready to post” and are never deleted by re-processing.</span>
+        <span className="small muted">Post it to YouTube from here, or post it in the app and mark it (add the post's link if you like). Posted clips leave “Ready to post” and are never deleted by re-processing.</span>
         {platforms.some((p) => postedNow[p]?.url) && (
           <button
             className="btn sm"
@@ -1791,7 +1800,10 @@ function CampaignPanel({ clip, dirty, campaign, onClip }: { clip: Clip; dirty: b
         {platforms.map((p) => (
           <div className="posted-block" key={p}>
             <strong className="small">{PLATFORM_LABEL[p]}</strong>
-            {clip.has_video || postedNow[p] ? (
+            {p === "shorts" && !postedNow[p] && job && (isLive(job) || job.state === "failed") && <JobStatus job={job} paused={pub.paused} onChange={afterJob} />}
+            {p === "shorts" && postedNow[p] && job?.state === "posted" && job.code === "removed" && <JobStatus job={job} paused={pub.paused} onChange={afterJob} />}
+            {p === "shorts" && !postedNow[p] && pub.loaded && !isLive(job) && job?.state !== "failed" && <PublishButton clipIds={[clip.id]} status={posting} primary label="Post to YouTube" disabled={!!blocked} title={blocked} onDone={afterJob} />}
+            {p === "shorts" && !postedNow[p] && isLive(job) && job?.state !== "check" && job?.state !== "uploaded" ? null : clip.has_video || postedNow[p] ? (
               <PostedControl
                 clipId={clip.id}
                 platform={p}

@@ -28,7 +28,7 @@ def no_detector_download(monkeypatch):
     """Tests never fetch the character detector; the ones that need tracking hand in their own."""
     from clipstudio.media import gametrack
 
-    monkeypatch.setattr(gametrack, "ensure_model", lambda folder: None)
+    monkeypatch.setattr(gametrack, "ensure_model", lambda *a, **k: None)
 
 
 @pytest.fixture

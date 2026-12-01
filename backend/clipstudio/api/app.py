@@ -15,8 +15,10 @@ from fastapi.staticfiles import StaticFiles
 from ..context import AppContext
 from ..errors import ClipStudioError
 from ..jobs.worker import Worker
+from ..publish.service import Publisher
+from ..publish.worker import PublishWorker
 from ..logging_setup import setup_logging
-from . import campaigns, clips, director, library, montages, projects, recipes, system
+from . import campaigns, clips, director, library, montages, projects, publish, recipes, system
 
 log = logging.getLogger(__name__)
 
@@ -25,20 +27,25 @@ def create_app(context: AppContext | None = None, *, start_worker: bool = True) 
     c = context or AppContext.create()
     setup_logging(c.paths.logs, c.env.log_level)
     w = Worker(c)
+    pub = Publisher(c)
+    poster = PublishWorker(pub)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if start_worker:
             w.start()
+            poster.start()
         log.info("ClipStudio ready on http://%s:%s (work dir: %s)", c.env.host, c.env.port, c.paths.work)
         yield
         log.info("Shutting down: stopping worker")
+        poster.stop()
         w.stop()
         c.db.close()
 
     app = FastAPI(title="ClipStudio", version="0.2.0", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
     app.state.ctx = c
     app.state.worker = w
+    app.state.publisher = pub
 
     # Local-only: reject requests whose Host isn't localhost (blocks DNS-rebinding attacks).
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"])
@@ -68,6 +75,7 @@ def create_app(context: AppContext | None = None, *, start_worker: bool = True) 
     app.include_router(recipes.router)
     app.include_router(director.router)
     app.include_router(director.connector_router)
+    app.include_router(publish.router)
     director.ensure_token(c.paths.home)
     from ..picking.director import sweep_leases
 

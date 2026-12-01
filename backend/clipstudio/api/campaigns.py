@@ -134,14 +134,18 @@ def _queue(c: AppContext, cid: str, brief: Brief) -> dict:
     plats = posting.platforms_of(brief)
     rows = c.db.query(
         "SELECT cl.*, p.name AS pname, EXISTS (SELECT 1 FROM exports e WHERE e.clip_id = cl.id) AS done_export FROM clips cl JOIN projects p ON p.id = cl.project_id "
-        "WHERE p.campaign_id = ? AND ((cl.status = 'approved' AND cl.render_status = 'done') OR EXISTS (SELECT 1 FROM posts po WHERE po.clip_id = cl.id)) "
+        "WHERE p.campaign_id = ? AND ((cl.status = 'approved' AND cl.render_status = 'done') OR EXISTS (SELECT 1 FROM posts po WHERE po.clip_id = cl.id) OR EXISTS (SELECT 1 FROM publish_jobs pj WHERE pj.clip_id = cl.id AND pj.state IN ('waiting','uploading','check','uploaded','scheduled'))) "
         "ORDER BY cl.updated_at DESC",
         (cid,),
     )
     posted = posting.posted_map(c.db, [r["id"] for r in rows])
-    to_post, done = [], []
+    moving = posting.on_the_way(c.db)
+    to_post, going, done = [], [], []
     for r in rows:
-        (done if posting.is_done(posted.get(r["id"]), plats) else to_post).append(r)
+        if posting.is_done(posted.get(r["id"]), plats):
+            done.append(r)
+        else:  # going out by itself (waiting to upload, uploading, scheduled): nothing left to do by hand
+            (going if posting.is_on_the_way(r["id"], posted.get(r["id"]), plats, moving) else to_post).append(r)
     # still to post: approved + rendered, or already posted on some platform (kept visible even if its
     # render went out of date or failed, with a note to re-render)
 
@@ -165,6 +169,8 @@ def _queue(c: AppContext, cid: str, brief: Brief) -> dict:
         "platforms": plats,
         "ready": [item(r, True) for r in to_post[:60]],
         "ready_total": len(to_post),
+        "going": [item(r, True) for r in going[:60]],
+        "going_total": len(going),
         "posted": [item(r, False) for r in done[:60]],
         "posted_total": len(done),
     }
@@ -207,6 +213,8 @@ def _public(c: AppContext, row: dict, *, detail: bool = False) -> dict:
         q = _queue(c, row["id"], brief)
         out["ready"] = q["ready"]
         out["ready_total"] = q["ready_total"]
+        out["going_clips"] = q["going"]
+        out["going_total"] = q["going_total"]
         out["posted_clips"] = q["posted"]
         out["posted_total"] = q["posted_total"]
         out["post_platforms"] = q["platforms"]

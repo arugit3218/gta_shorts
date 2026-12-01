@@ -1,5 +1,17 @@
 # Development log
 
+## Automatic posting to YouTube (2026-12-01)
+
+Branch `auto-posting`. Package `backend/clipstudio/publish/`, routes `api/publish.py` (`/api/posting/*`), UI `components/publish.tsx`. With no channel connected the app behaves as before.
+- **Connect:** Google "Desktop app" client, PKCE, return address `http://127.0.0.1:<port>/api/posting/youtube/callback`, one scope (`youtube`: upload, reschedule, read status). Logins and the client secret are in the Keychain (`publish/secrets.py`; a 0600 file elsewhere or with `CLIPSTUDIO_SECRET_STORE=file`). Changing requests from another web origin are refused.
+- **Data:** tables `channels`, `publish_jobs`, `publish_state`; a unique index allows one live job per clip and platform. `posting.posted_ids` also protects clips being posted; a project with waiting, uploading, unsure or scheduled posts can't be deleted.
+- **Never twice:** the resumable session and "last bytes sent" are stored. After a crash the session is asked first; if the answer is lost after the last bytes, the job becomes `check` and the person decides.
+- **Rechecked before upload:** approval, render, file identity, compliance, posted by hand, time not passed. In-app-sound campaigns and silent music edits can't be uploaded (the sound is added in the app).
+- **Paid promotion:** Google's upload reference doesn't list the field as writable, so an immediate post is held private until YouTube's answer confirms it; otherwise it stays private with a note.
+- **Schedule:** uploaded private with `publishAt`; "posted" only once YouTube reports it public (checked every minute after its time, flagged after 15). Quota errors pause all posting.
+- **Not built:** thumbnail upload (there is no cover feature yet); other platforms.
+- `tests/test_publish.py` runs against a fake YouTube. Never run against the real API.
+
 ## Review fixes for the clip-selection funnel (2026-11-29)
 
 1. **Dependencies.** The pins (`mcp==1.30.0`, `httpx==0.28.1`, `anthropic==2.14.0`) exist on PyPI and `uv.lock` is regenerated (additions only; no existing version moved). `anthropic` moved to an `eval` group, so `uv sync` (and `start.sh`) no longer installs it: `uv run --group eval python -m clipstudio.picking.eval_agent ...`.

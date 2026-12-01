@@ -383,6 +383,9 @@ def _drop_owned_files(c: AppContext, p: dict) -> int:
 @router.delete("/projects/{project_id}")
 def delete_project(project_id: str, delete_exports: bool = False, delete_source: bool = False, delete_footage: bool = False, c: AppContext = Depends(ctx), w: Worker = Depends(worker)):
     p = get_project(c, project_id)
+    n = c.db.one("SELECT COUNT(*) AS n FROM publish_jobs j JOIN clips cl ON cl.id = j.clip_id WHERE cl.project_id = ? AND j.state IN ('waiting','uploading','check','scheduled')", (project_id,))["n"]
+    if n:  # they would still go public, with nothing left here to cancel them
+        raise InvalidInput(f"{n} of its clips {'is' if n == 1 else 'are'} being posted or scheduled on YouTube. Cancel {'it' if n == 1 else 'them'} first (each clip's Post tab).")
     for j in c.db.query("SELECT id FROM jobs WHERE project_id = ? AND status IN ('queued','running')", (project_id,)):
         w.cancel(j["id"])
     if w.current_job_id() and c.db.one("SELECT 1 FROM jobs WHERE id = ? AND project_id = ?", (w.current_job_id(), project_id)):

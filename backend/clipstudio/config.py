@@ -29,6 +29,8 @@ class Env(BaseSettings):
     log_level: str = "INFO"
     # Allow model downloads from Hugging Face. Off by default: we only use cached models.
     allow_model_downloads: bool = False
+    # Where posting logins are kept: "auto" = the macOS Keychain, "file" = a private file (tests, other systems).
+    secret_store: Literal["auto", "file"] = "auto"
     frontend_dist: Path = REPO_ROOT / "frontend" / "dist"
 
 
@@ -159,6 +161,9 @@ class UserSettings(BaseModel):
     index_audio_events: bool = False
     index_embeddings: bool = False
     index_chat: bool = False
+    # Automatic posting (publish/)
+    publish_parallel: int = Field(default=2, ge=1, le=3)  # uploads at the same time
+    publish_daily_cap: int = Field(default=10, ge=1, le=50)  # most clips a channel gets in one day
     # Optional local LLM (Ollama). Off by default; the app works fully without it.
     llm_enabled: bool = False
     llm_url: str = "http://127.0.0.1:11434"

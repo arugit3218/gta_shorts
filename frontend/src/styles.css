@@ -643,6 +643,36 @@ tr.picked td { background: var(--accent-soft); }
 .link-btn.small { font-size: 13px; }
 .link-btn.tiny { font-size: 11.5px; }
 
+/* ---------- automatic posting */
+.pub-job { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; min-width: 0; }
+.posted-block .pub-job { width: 100%; margin: 4px 0; }
+.pub-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin: 12px 0 4px; border-radius: var(--radius-sm); background: var(--accent-soft); }
+.pub-bar.paused { background: var(--warn-soft); }
+.pub-bar > span { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.pub-select { position: sticky; top: 8px; z-index: 15; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; min-height: 46px; padding: 7px 12px; margin: 10px 0 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-elev); }
+.pub-select.on { border-color: var(--accent); box-shadow: var(--shadow); }
+.pq-tick { width: 17px; height: 17px; margin: 3px 0 0; flex: none; accent-color: var(--accent); cursor: pointer; }
+.pq-head > .pq-tick + div { flex: 1 1 200px; }
+.pub-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; align-items: start; }
+.pub-decl { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.pub-decl.open { border-color: var(--warn); background: var(--warn-soft); }
+.pub-decl .seg { flex: none; flex-wrap: nowrap; }
+.pub-clips { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.pub-clip { display: grid; grid-template-columns: 45px minmax(0, 1fr); gap: 12px; padding: 12px; border-bottom: 1px solid var(--border); }
+.pub-clip:last-child { border-bottom: 0; }
+.pub-clip > img { width: 45px; height: 80px; object-fit: cover; border-radius: 6px; background: var(--bg-sunken); }
+.pub-time { color: var(--accent); }
+.pub-up svg { transform: rotate(90deg); }
+.pub-when { width: 230px; max-width: 100%; }
+.pub-hour { width: auto; height: 32px; padding: 0 8px; }
+.pub-manual { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.pub-list { margin: 0; padding-left: 18px; }
+.pub-steps { margin: 8px 0 4px; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
+.pub-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; width: 100%; }
+.modal.wide:has(.pub-foot) > .row:last-child { position: sticky; bottom: -22px; z-index: 5; margin: 0 -22px -22px; padding: 12px 22px; background: var(--bg-elev); border-top: 1px solid var(--border); }
+.pub-channel { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+@media (max-width: 760px) { .pub-grid { grid-template-columns: minmax(0, 1fr); } .pub-decl { flex-wrap: wrap; } }
+
 /* ---------- campaign videos in Create → Clips; freshly added rows ---------- */
 .camp-videos { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; margin-bottom: 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-sunken); }
 .camp-video-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-2); }

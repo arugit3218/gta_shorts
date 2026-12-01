@@ -8,6 +8,7 @@ import { fmtMB } from "../format";
 import { usePoll } from "../hooks";
 import type { Settings } from "../types";
 import { WhoPicksCard } from "../components/picking";
+import { PostingCard } from "../components/publish";
 
 const MODES = [
   { key: "low", title: "Low resource", badge: "Recommended for 8 GB", desc: "Speech model in 2-minute chunks, no local AI, 720p, one job at a time. Peak RAM about 3 GB." },
@@ -79,7 +80,7 @@ export default function SettingsPage() {
       <div className="page-head">
         <div>
           <h1>Settings</h1>
-          <p className="sub">Everything runs on this Mac. Nothing is uploaded anywhere.</p>
+          <p className="sub">Everything runs on this Mac. Nothing is uploaded unless you post a clip.</p>
         </div>
         <button className="btn primary" disabled={!dirty || saving} onClick={() => save()}>
           {saving ? <Spinner /> : <Icon name="check" />} Save changes
@@ -164,6 +165,8 @@ export default function SettingsPage() {
       )}
 
       <WhoPicksCard s={s} set={set} advanced={view === "advanced"} />
+
+      {view === "basic" && <PostingCard s={s} set={set} />}
 
       {view === "advanced" && (
       <section className="card">

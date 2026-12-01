@@ -38,6 +38,11 @@ import type {
   DirectorUsage,
   HookSource,
   DesignPatch,
+  PostingStatus,
+  PreparedClip,
+  PublishJob,
+  PublishMode,
+  Visibility,
 } from "./types";
 
 /** Settings to change on many clips at once; anything left out stays as each clip has it. */
@@ -176,6 +181,41 @@ export const api = {
   unmarkPosted: (id: string, platform: Platform) => req<{ posted: PostedMap }>("DELETE", `/clips/${id}/posts/${platform}`),
   refreshClipStats: (id: string) => req<{ updated: number; failed: number; posted: PostedMap }>("POST", `/clips/${id}/posts/stats`),
   refreshCampaignStats: (id: string) => req<{ updated: number; failed: number }>("POST", `/campaigns/${id}/posts/stats`),
+  // automatic posting
+  postingStatus: () => req<PostingStatus>("GET", "/posting/status"),
+  setGoogleClient: (client_id: string, client_secret: string) => req<PostingStatus>("PUT", "/posting/youtube/client", { client_id, client_secret }),
+  removeGoogleClient: () => req<PostingStatus>("DELETE", "/posting/youtube/client"),
+  connectYouTube: () => req<{ url: string }>("POST", "/posting/youtube/connect"),
+  testChannel: (id: string) => req<PostingStatus>("POST", `/posting/channels/${id}/test`),
+  disconnectChannel: (id: string) => req<PostingStatus>("DELETE", `/posting/channels/${id}`),
+  preparePosts: (clip_ids: string[]) => req<{ clips: PreparedClip[] }>("POST", "/posting/prepare", { clip_ids }),
+  planPosts: (body: { channel_id: string; count: number; start: number | null; gap_minutes: number; from_hour: number | null; to_hour: number | null; daily_cap: number | null }) =>
+    req<{ times: (number | null)[] }>("POST", "/posting/plan", body),
+  publish: (body: {
+    channel_id: string;
+    mode: PublishMode;
+    visibility: Visibility;
+    made_for_kids: boolean;
+    paid_promotion: boolean;
+    synthetic: boolean;
+    category: string;
+    items: { clip_id: string; title: string; description: string; publish_at: number | null }[];
+  }) => req<{ jobs: PublishJob[] }>("POST", "/posting/publish", body),
+  publishJobs: (q: { campaign_id?: string; clip_id?: string; active?: boolean }) => {
+    const p = new URLSearchParams();
+    if (q.campaign_id) p.set("campaign_id", q.campaign_id);
+    if (q.clip_id) p.set("clip_id", q.clip_id);
+    if (q.active) p.set("active", "true");
+    return req<{ jobs: PublishJob[]; paused: string | null }>("GET", `/posting/jobs?${p}`);
+  },
+  cancelPost: (id: string) => req<PublishJob>("POST", `/posting/jobs/${id}/cancel`),
+  retryPost: (id: string, publish_at: number | null) => req<PublishJob>("POST", `/posting/jobs/${id}/retry`, { publish_at }),
+  reschedulePost: (id: string, publish_at: number) => req<PublishJob>("POST", `/posting/jobs/${id}/reschedule`, { publish_at }),
+  makePublic: (id: string) => req<PublishJob>("POST", `/posting/jobs/${id}/make-public`),
+  resolvePost: (id: string, url: string | null) => req<PublishJob>("POST", `/posting/jobs/${id}/resolve`, { url }),
+  dismissPost: (id: string) => req<PublishJob>("POST", `/posting/jobs/${id}/dismiss`),
+  pausePosting: () => req<PostingStatus>("POST", "/posting/pause"),
+  resumePosting: () => req<PostingStatus>("POST", "/posting/resume"),
   // campaigns
   campaignPresets: () => req<CampaignPreset[]>("GET", "/campaign-presets"),
   safeZones: () => req<SafeZones>("GET", "/safe-zones"),

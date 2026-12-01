@@ -107,7 +107,8 @@ cd frontend && npm run dev                       # UI on :5173 (proxies /api)
 The server listens on `127.0.0.1` only and rejects requests whose Host header isn't localhost. There is no telemetry. The only network requests are:
 1. **Video links:** yt-dlp contacts the video site you entered, to read metadata and download the video.
 2. **Model downloads:** only when you run the setup commands above, or turn on `CLIPSTUDIO_ALLOW_MODEL_DOWNLOADS`.
-3. **Ollama**, if enabled: this runs on localhost, and the settings reject any non-localhost address.
+3. **Posting to YouTube**, only if you connect a channel: sign-in and uploads go to Google, each one after you confirm it. The login is kept in the macOS Keychain.
+4. **Ollama**, if enabled: this runs on localhost, and the settings reject any non-localhost address.
 
 Respect copyright and platform terms. Only download videos you're allowed to. Private, login-only and DRM-protected videos are refused.
 

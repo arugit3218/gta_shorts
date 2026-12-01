@@ -98,7 +98,7 @@ export default function App() {
             Theme: {theme}
           </button>
           <div className="row tiny muted">
-            <Icon name="shield" size={12} /> Local only · no telemetry
+            <Icon name="shield" size={12} /> Runs on this Mac · no telemetry
           </div>
         </div>
       </aside>

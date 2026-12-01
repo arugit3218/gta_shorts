@@ -108,7 +108,7 @@ def test_gaming_4_3_render_follows_the_character(cam, sample_video, tmp_path, mo
             found = [person(0.8)] if n < 12 else []  # the character, then a "map"
             return found + ([webcam_face()] if cam else [])
 
-    monkeypatch.setattr(gametrack, "ensure_model", lambda folder: folder / "fake.onnx")
+    monkeypatch.setattr(gametrack, "ensure_model", lambda folder, **k: folder / "fake.onnx")
     monkeypatch.setattr(gametrack, "Detector", FakeDetector)
     spec = RenderSpec(
         src=sample_video, start=1.0, end=5.0, src_w=640, src_h=360, src_fps=25, has_audio=True, height=720, layout="game43",
